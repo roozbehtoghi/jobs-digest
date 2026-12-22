@@ -171,6 +171,9 @@ jobs:
           ACCESS_EMAILS: ${{ secrets.ACCESS_EMAILS }}
           # Google login without a domain: set the repository variable DASHBOARD_LOGIN to iap.
           IAP_AUDIENCE: ${{ vars.DASHBOARD_LOGIN == 'iap' && format('/projects/{0}/locations/{1}/services/jobs-digest-dashboard', secrets.GCP_PROJECT_NUMBER, vars.GCP_REGION || 'europe-west3') || '' }}
+          # Public entry page in front of an IAP dashboard: name of its Cloud Run service, or empty for none.
+          ENTRY_SERVICE: ${{ vars.ENTRY_SERVICE }}
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
         run: |
           set -euo pipefail
           current="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)"
@@ -186,3 +189,11 @@ jobs:
             --set-secrets=/secrets/dashboard-password/value=jobs-digest-dashboard-password:latest,/secrets/dashboard-session/value=jobs-digest-dashboard-session:latest \
             --set-env-vars="STATE_BUCKET=$STATE_BUCKET,EMAIL_TO=$EMAIL_TO,GCP_PROJECT=$PROJECT,GCP_REGION=$REGION,JOB_NAME=jobs-digest,SCHEDULE_TIMEZONE=$SCHEDULE_TIMEZONE,ACCESS_TEAM_DOMAIN=$ACCESS_TEAM_DOMAIN,ACCESS_AUD=$ACCESS_AUD,ACCESS_EMAILS=$emails,IAP_AUDIENCE=$IAP_AUDIENCE" \
             --min-instances=0 --max-instances=1 --memory=256Mi --cpu=1 --concurrency=20 --quiet
+          if [ -n "$ENTRY_SERVICE" ]; then
+            test -n "$DASHBOARD_URL"
+            gcloud run services update "$ENTRY_SERVICE" --project="$PROJECT" --region="$REGION" \
+              --image="$REGISTRY/dashboard@$digest" \
+              --service-account="jobs-digest-entry@$SA_DOMAIN" \
+              --set-env-vars="ENTRY_FOR=$DASHBOARD_URL/app" \
+              --min-instances=0 --max-instances=1 --memory=256Mi --cpu=1 --concurrency=80 --quiet
+          fi

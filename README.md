@@ -211,6 +211,8 @@ gh workflow run deploy.yml --repo "$GITHUB_REPO" -f target=dashboard
 
 The app checks IAP's signed token and `ACCESS_EMAILS` on every request, and the password is no longer used.
 
+IAP guards every path, so the dark entry page needs its own small public service. Apply Terraform once (it creates the `jobs-digest-entry` identity, which has no permissions), create the service with `gcloud run deploy rooz --image=us-docker.pkg.dev/cloudrun/container/hello --service-account=jobs-digest-entry@$PROJECT_ID.iam.gserviceaccount.com --no-allow-unauthenticated`, set `entry_service = "rooz"` in `terraform.tfvars` and apply again. Then set the repository variable `ENTRY_SERVICE` to `rooz`, the secret `DASHBOARD_URL` to the dashboard's address, and deploy the dashboard.
+
 ### 6. Make it yours and check it works
 
 1. **In the dashboard:** replace the **profile**, **keywords**, **countries**, **keyword pass** terms and **email title** with the answers from step 1, then save.

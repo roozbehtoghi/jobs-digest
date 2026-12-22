@@ -279,7 +279,7 @@ class CloudflareAccessTests(unittest.TestCase):
             body = out.get_data(as_text=True)
             self.assertEqual(out.status_code, 200)                 # back on the entry page, not Cloudflare's
             self.assertIn('Continue with Google', body)
-            self.assertIn("fetch('/cdn-cgi/access/logout'", body)  # the Access session still ends
+            self.assertIn('fetch("/cdn-cgi/access/logout"', body)  # the Access session still ends
             self.assertIn('CF_Authorization=;', out.headers.get('Set-Cookie', ''))
 
     def test_off_when_not_configured(self):
@@ -344,7 +344,35 @@ class IapTests(unittest.TestCase):
         with self.c.session_transaction() as sess:
             csrf = sess['csrf']
         out = self.c.post('/app/logout', data={'csrf': csrf}, headers=head)
-        self.assertEqual(out.headers['Location'], '/app?gcp-iap-mode=CLEAR_LOGIN_COOKIE')
+        body = out.get_data(as_text=True)
+        self.assertIn('signed out', body)
+        self.assertIn('fetch("/app?gcp-iap-mode=CLEAR_LOGIN_COOKIE"', body)
+
+
+class EntryServiceTests(unittest.TestCase):
+    """The public entry service shows the entry page and nothing of the dashboard."""
+
+    def setUp(self):
+        import app as dashboard
+        self.d = dashboard
+        for name, value in (('ENTRY_FOR', 'https://dash.example.com/app'), ('IAP_AUDIENCE', ''), ('ACCESS_TEAM', '')):
+            patcher = patch.object(dashboard, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.c = dashboard.app.test_client()
+
+    def test_entry_page_links_to_the_dashboard(self):
+        r = self.c.get('/')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('href="https://dash.example.com/app"', r.get_data(as_text=True))
+        with self.c.get(self.d.PREVIEW) as image:
+            self.assertEqual(image.status_code, 200)
+
+    def test_everything_else_is_missing(self):
+        for path in ('/app', '/app/login', '/static/other.png'):
+            self.assertEqual(self.c.get(path).status_code, 404)
+        for path in ('/', '/app/login', '/app/logout', '/app/run'):
+            self.assertEqual(self.c.post(path, data={'password': 'x'}).status_code, 404)
 
 
 if __name__ == '__main__': unittest.main()

@@ -38,11 +38,14 @@ PROJECT = os.environ.get('GCP_PROJECT', '')
 REGION = os.environ.get('GCP_REGION', 'europe-west3')
 JOB = os.environ.get('JOB_NAME', 'jobs-digest')
 APP = '/app'  # the dashboard; '/' is a public entry page when Cloudflare Access guards APP
-PREVIEW = '/static/didi-v1.png'
+PREVIEW = '/static/rooz-v1.png'
 PUBLIC = {'/', '/healthz', PREVIEW}
 ACCESS_TEAM = os.environ.get('ACCESS_TEAM_DOMAIN', '').strip().removeprefix('https://').strip('/')
 ACCESS_AUD = os.environ.get('ACCESS_AUD', '').strip()
 IAP_AUDIENCE = os.environ.get('IAP_AUDIENCE', '').strip()  # /projects/NUMBER/locations/REGION/services/NAME
+# Set only on the separate public entry service: it shows the entry page, links it to this dashboard URL and serves
+# nothing else. IAP guards every path of the dashboard itself, so its entry page has to live outside it.
+ENTRY_FOR = os.environ.get('ENTRY_FOR', '').strip()
 ACCESS_EMAILS = {e.lower() for e in re.split(r'[\s,;]+', os.environ.get('ACCESS_EMAILS', '')) if e}
 
 
@@ -167,6 +170,12 @@ def access_email(token):
 
 
 @app.before_request
+def entry_only():
+    if ENTRY_FOR and (request.path not in PUBLIC or request.method not in ('GET', 'HEAD')):
+        abort(404)
+
+
+@app.before_request
 def google_login():
     if not access_on() or request.path in PUBLIC:
         return
@@ -213,13 +222,13 @@ def healthz():
 @app.get('/')
 def welcome():
     """Public entry page. With Google login on, its button leads to APP, which Cloudflare Access guards."""
-    if IAP_AUDIENCE or not access_on():  # IAP already guards every path, so there is no public entry page
+    if not ENTRY_FOR and (IAP_AUDIENCE or not access_on()):  # IAP already guards every path, so there is no public entry page
         return redirect(APP)
     # The Worker overwrites X-Forwarded-Host with the public hostname before proxying to Cloud Run.
     host = request.headers.get('X-Forwarded-Host', '')
     if not re.fullmatch(r'[A-Za-z0-9.-]+', host):
         host = request.host
-    return render_template('welcome.html', app_url=APP, public_origin=f'https://{host}', preview=PREVIEW)
+    return render_template('welcome.html', app_url=ENTRY_FOR or APP, public_origin=f'https://{host}', preview=PREVIEW)
 
 
 @app.route(APP + '/login', methods=['GET', 'POST'])
@@ -249,11 +258,10 @@ def logout():
     session.clear()
     if not access_on():
         return redirect(APP + '/login')
-    if IAP_AUDIENCE:  # clears IAP's cookies for this app; Google may sign the same account in again silently
-        return redirect(APP + '?gcp-iap-mode=CLEAR_LOGIN_COOKIE')
-    # Show the entry page; its script calls Cloudflare's logout endpoint (ending the Access session for every
-    # app) in the background, then settles on '/'. Cloudflare's own logged-out page is never shown.
-    resp = app.make_response(render_template('welcome.html', app_url=APP, signing_out=True))
+    # Show the entry page; its script calls the logout endpoint of IAP (clearing its cookies for this app) or
+    # Cloudflare (ending the Access session for every app) in the background, then settles on '/'. Cloudflare's own logged-out page is never shown.
+    resp = app.make_response(render_template('welcome.html', app_url=APP, signing_out=True,
+                                         logout_url=APP + '?gcp-iap-mode=CLEAR_LOGIN_COOKIE' if IAP_AUDIENCE else '/cdn-cgi/access/logout'))
     resp.delete_cookie('CF_Authorization', path='/')
     return resp
 

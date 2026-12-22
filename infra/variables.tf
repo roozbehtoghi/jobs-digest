@@ -39,3 +39,8 @@ variable "runtime_ready" {
   type        = bool
   default     = true
 }
+variable "entry_service" {
+  description = "Cloud Run service with the public entry page in front of an IAP dashboard, or empty for none"
+  type        = string
+  default     = ""
+}

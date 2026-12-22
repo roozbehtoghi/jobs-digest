@@ -9,6 +9,7 @@ locals {
     dashboard = "Jobs digest dashboard"
     runner    = "Jobs digest runtime"
     deployer  = "Jobs digest GitHub Actions deployer"
+    entry     = "Jobs digest public entry page (no permissions)"
   }
   member = { for k, sa in google_service_account.app : k => "serviceAccount:${sa.email}" }
   pool   = "jobs-digest-github"

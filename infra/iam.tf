@@ -40,6 +40,18 @@ resource "google_cloud_run_v2_service_iam_member" "update" {
   member   = local.member.deployer
 }
 
+# The entry page is the only public service. It holds no data and its identity has no roles.
+resource "google_cloud_run_v2_service_iam_member" "entry" {
+  for_each = var.entry_service == "" ? {} : {
+    public = { role = "roles/run.invoker", member = "allUsers" }
+    update = { role = google_project_iam_custom_role.update.name, member = local.member.deployer }
+  }
+  name     = var.entry_service
+  location = var.region
+  role     = each.value.role
+  member   = each.value.member
+}
+
 resource "google_cloud_run_v2_job_iam_member" "invoker" {
   for_each = var.runtime_ready ? toset(["scheduler", "dashboard"]) : toset([])
   name     = local.repo
@@ -49,7 +61,7 @@ resource "google_cloud_run_v2_job_iam_member" "invoker" {
 }
 
 resource "google_service_account_iam_member" "act_as" {
-  for_each           = toset(["builder", "runner", "dashboard"])
+  for_each           = toset(["builder", "runner", "dashboard", "entry"])
   service_account_id = google_service_account.app[each.key].name
   role               = "roles/iam.serviceAccountUser"
   member             = local.member.deployer

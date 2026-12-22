@@ -1,16 +1,16 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="dark"><title>didi</title>
+<meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="dark"><title>rooz</title>
 {% if public_origin %}
 <meta property="og:type" content="website">
-<meta property="og:title" content="didi">
+<meta property="og:title" content="rooz">
 <meta property="og:description" content="Private workspace · Sign in with Google">
 <meta property="og:url" content="{{ public_origin }}/">
 <meta property="og:image" content="{{ public_origin }}{{ preview }}">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The didi logo framed by violet and cyan waves">
+<meta property="og:image:alt" content="The rooz logo framed by violet and cyan waves">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="{{ public_origin }}{{ preview }}">
 {% endif %}
@@ -60,8 +60,8 @@ main{position:relative;z-index:2;display:flex;flex-direction:column;align-items:
 </main>
 <div class="foot" aria-hidden="true">· · ·</div>
 {% if signing_out %}<script>
-  // End the Cloudflare Access session, then show the entry page at its own address.
-  fetch('/cdn-cgi/access/logout', {credentials: 'include', redirect: 'manual', cache: 'no-store'})
+  // End the Google login session (Cloudflare Access or IAP), then show the entry page at its own address.
+  fetch({{ logout_url|tojson }}, {credentials: 'include', redirect: 'manual', cache: 'no-store'})
     .catch(function () {}).then(function () { history.replaceState(null, '', '/'); });
 </script>{% endif %}
 </body></html>
