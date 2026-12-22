@@ -1,0 +1,110 @@
+name: Upstream updates
+# Once a day, offers new commits of the original project as a pull request. Merging it (with a merge commit) keeps
+# this fork's own changes, and the push to main then deploys as usual. Nothing is merged automatically.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/sync-upstream.yml]
+permissions: {}
+concurrency:
+  group: sync-upstream
+env:
+  UPSTREAM: didiberman/jobs-digest
+
+jobs:
+  # Runs upstream's code, so it gets no write access and no secrets.
+  test:
+    if: github.repository != 'didiberman/jobs-digest'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      sha: ${{ steps.merge.outputs.sha }}
+      state: ${{ steps.merge.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: merge
+        run: |
+          set -euo pipefail
+          git fetch -q "https://github.com/$UPSTREAM.git" main
+          sha="$(git rev-parse FETCH_HEAD)"
+          if git merge-base --is-ancestor "$sha" HEAD; then state=current
+          elif git -c user.name=sync -c user.email=sync@localhost merge -q --no-edit "$sha"; then state=clean
+          else state=conflict; fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "Upstream $sha: $state"
+      - if: steps.merge.outputs.state == 'clean'
+        run: |
+          python3 -m pip install -q -r worker/requirements.txt -r dashboard/requirements.txt
+          python3 -m unittest discover -s tests -t .
+
+  pull-request:
+    needs: test
+    if: ${{ !cancelled() && (needs.test.outputs.state == 'clean' || needs.test.outputs.state == 'conflict') }}
+    permissions:
+      contents: read
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ needs.test.outputs.sha }}
+      STATE: ${{ needs.test.outputs.state }}
+      TESTS: ${{ needs.test.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open or update the pull request
+        run: |
+          set -euo pipefail
+          git fetch -q "https://github.com/$UPSTREAM.git" "$SHA"
+          pulls="repos/$GITHUB_REPOSITORY/pulls"
+          head="${UPSTREAM%%/*}:main"
+          declined="$(gh api "$pulls?state=closed&head=$head&per_page=100" --jq "[.[] | select(.merged_at == null and .head.sha == \"$SHA\")] | length")"
+          if [ "$declined" != 0 ]; then echo 'This version was already closed without merging'; exit 0; fi
+
+          files="$(git diff --name-only "HEAD...$SHA")"
+          {
+            if [ "$STATE" = conflict ]; then
+              echo '**Needs a hand:** these files changed in both projects, so this cannot be merged with the button.'
+              echo '```'; git merge-tree --write-tree --name-only --no-messages HEAD "$SHA" | tail -n +2 || true; echo '```'
+            elif [ "$TESTS" = success ]; then
+              echo 'Merges cleanly with this fork, and all tests pass on the merged result.'
+            else
+              echo '**Do not merge yet:** it merges cleanly, but the tests fail on the merged result. See the latest "Upstream updates" run.'
+            fi
+            echo
+            echo 'Merging deploys the worker or dashboard if their files changed. Use a merge commit, not squash or rebase.'
+            if grep -q '^infra/' <<<"$files"; then
+              echo; echo '**Also changes `infra/`:** that part only takes effect after `terraform plan` and `apply` are run by hand.'
+            fi
+            if grep -q '^\.github/' <<<"$files"; then
+              echo; echo '**Also changes the GitHub workflows,** which can reach the cloud project. Read that part of the diff first.'
+            fi
+            if git diff "HEAD...$SHA" -- dashboard | grep -Eiq '^\+[^+].*didi'; then
+              echo; echo '**Branding:** a new dashboard line mentions didi. Check whether it should say something else here.'
+            fi
+            # Code blocks, so that names and numbers in upstream text do not ping people or link to other issues.
+            echo; echo 'New commits:'; echo '```'
+            git log --no-merges --format='%h %s' "HEAD..$SHA" | head -50 | tr -d '`'
+            echo '```'; echo 'Files:'; echo '```'; head -100 <<<"$files" | tr -d '`'; echo '```'
+          } > "$RUNNER_TEMP/body.md"
+
+          title="Updates from $UPSTREAM"
+          number="$(gh api "$pulls?state=open&head=$head&base=main" --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh api -X PATCH "$pulls/$number" -F "body=@$RUNNER_TEMP/body.md" --jq .html_url
+          else
+            gh api -X POST "$pulls" -f "title=$title" -f "head=$head" -f base=main -F maintainer_can_modify=false \
+              -F "body=@$RUNNER_TEMP/body.md" --jq .html_url
+          fi

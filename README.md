@@ -246,6 +246,17 @@ flowchart LR
 
 Each part gets its own image, built by Cloud Build from the exact commit and deployed by digest. If `main` has moved on by the time a deploy job runs, that job skips itself. Pull requests use a read-only verification workflow. Only release jobs can request an OIDC token. GitHub signs in to Google Cloud with OIDC, so there are no keys to leak. Account-specific values live in repository secrets and are masked in public Actions logs.
 
+### Getting updates from the original project
+
+In a fork, `.github/workflows/sync-upstream.yml` looks for new commits in the original project once a day. If there are any, it runs the tests on the merged result and opens a pull request that says whether it is safe to merge. Merging it keeps the fork's own changes and deploys as usual; nothing is merged automatically. Changes under `infra/` still need `terraform apply` by hand.
+
+Turn on Actions in the fork's **Actions** tab, and let it open pull requests, using merge commits only so Git remembers what has already been taken over:
+
+```bash
+gh api -X PUT "repos/$GITHUB_REPO/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true
+gh repo edit "$GITHUB_REPO" --enable-squash-merge=false --enable-rebase-merge=false
+```
+
 ## What's where
 
 ```
