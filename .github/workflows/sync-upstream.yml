@@ -30,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           fetch-depth: 0
           persist-credentials: false
       - id: merge
@@ -65,6 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           fetch-depth: 0
           persist-credentials: false
       - name: Open or update the pull request, then merge and deploy it if it is safe
@@ -125,8 +127,12 @@ jobs:
             exit 0
           fi
 
-          # "sha" makes GitHub refuse if upstream has moved on since the tests ran; the next run then picks it up.
-          merged="$(gh api -X PUT "$pulls/$number/merge" -f "sha=$SHA" -f merge_method=merge --jq .sha)"
+          # GitHub refuses the pull request merge endpoint to this token, so merge the tested commit here and push it.
+          # The push fails if main has moved on; the next run then tries again. GitHub marks the pull request as merged.
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            merge -q --no-ff -m "Merge updates from $UPSTREAM" "$SHA"
+          git push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/main
+          merged="$(git rev-parse HEAD)"
           echo "Merged as $merged"
 
           both='^(shared/|cloudbuild\.yaml$|\.gcloudignore$)'
