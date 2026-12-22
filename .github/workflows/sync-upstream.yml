@@ -1,9 +1,11 @@
 name: Upstream updates
-# Once a day, offers new commits of the original project as a pull request. Merging it (with a merge commit) keeps
-# this fork's own changes, and the push to main then deploys as usual. Nothing is merged automatically.
+# Twice a day, takes over new commits of the original project through a pull request. If they merge cleanly with this
+# fork's own changes and the tests pass, the pull request is merged and deployed right away. It waits for the owner
+# when there is a conflict, a failed test, or a change to infra/ (applied by hand) or to the GitHub workflows (which
+# GitHub does not let a workflow merge).
 on:
   schedule:
-    - cron: '17 6 * * *'
+    - cron: '17 5,17 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -50,10 +52,11 @@ jobs:
     needs: test
     if: ${{ !cancelled() && (needs.test.outputs.state == 'clean' || needs.test.outputs.state == 'conflict') }}
     permissions:
-      contents: read
+      contents: write  # merge
       pull-requests: write
+      actions: write  # start the deploy: a merge made with this token does not start one by itself
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       SHA: ${{ needs.test.outputs.sha }}
@@ -64,7 +67,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Open or update the pull request
+      - name: Open or update the pull request, then merge and deploy it if it is safe
         run: |
           set -euo pipefail
           git fetch -q "https://github.com/$UPSTREAM.git" "$SHA"
@@ -74,6 +77,9 @@ jobs:
           if [ "$declined" != 0 ]; then echo 'This version was already closed without merging'; exit 0; fi
 
           files="$(git diff --name-only "HEAD...$SHA")"
+          manual="$(grep -E '^(infra/|\.github/workflows/)' <<<"$files" | grep -v '\.md$' || true)"
+          auto=false
+          if [ "$STATE" = clean ] && [ "$TESTS" = success ] && [ -z "$manual" ]; then auto=true; fi
           {
             if [ "$STATE" = conflict ]; then
               echo '**Needs a hand:** these files changed in both projects, so this cannot be merged with the button.'
@@ -84,12 +90,16 @@ jobs:
               echo '**Do not merge yet:** it merges cleanly, but the tests fail on the merged result. See the latest "Upstream updates" run.'
             fi
             echo
-            echo 'Merging deploys the worker or dashboard if their files changed. Use a merge commit, not squash or rebase.'
-            if grep -q '^infra/' <<<"$files"; then
-              echo; echo '**Also changes `infra/`:** that part only takes effect after `terraform plan` and `apply` are run by hand.'
+            if [ "$auto" = true ]; then
+              echo 'Merged automatically by the "Upstream updates" workflow.'
+            else
+              echo 'Waiting for you. Merging deploys the worker or dashboard if their files changed.'
             fi
-            if grep -q '^\.github/' <<<"$files"; then
-              echo; echo '**Also changes the GitHub workflows,** which can reach the cloud project. Read that part of the diff first.'
+            if grep -q '^infra/' <<<"$manual"; then
+              echo; echo '**Changes `infra/`:** that part only takes effect after `terraform plan` and `apply` are run by hand.'
+            fi
+            if grep -q '^\.github/' <<<"$manual"; then
+              echo; echo '**Changes the GitHub workflows,** which can reach the cloud project. Read that part of the diff first.'
             fi
             if git diff "HEAD...$SHA" -- dashboard | grep -Eiq '^\+[^+].*didi'; then
               echo; echo '**Branding:** a new dashboard line mentions didi. Check whether it should say something else here.'
@@ -105,6 +115,37 @@ jobs:
           if [ -n "$number" ]; then
             gh api -X PATCH "$pulls/$number" -F "body=@$RUNNER_TEMP/body.md" --jq .html_url
           else
-            gh api -X POST "$pulls" -f "title=$title" -f "head=$head" -f base=main -F maintainer_can_modify=false \
-              -F "body=@$RUNNER_TEMP/body.md" --jq .html_url
+            number="$(gh api -X POST "$pulls" -f "title=$title" -f "head=$head" -f base=main \
+              -F maintainer_can_modify=false -F "body=@$RUNNER_TEMP/body.md" --jq .number)"
           fi
+          echo "Pull request $number, automatic: $auto"
+          if [ "$auto" != true ]; then
+            # Assigning the owner is what makes GitHub email them.
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/assignees" -f "assignees[]=$GITHUB_REPOSITORY_OWNER" --silent
+            exit 0
+          fi
+
+          # "sha" makes GitHub refuse if upstream has moved on since the tests ran; the next run then picks it up.
+          merged="$(gh api -X PUT "$pulls/$number/merge" -f "sha=$SHA" -f merge_method=merge --jq .sha)"
+          echo "Merged as $merged"
+
+          both='^(shared/|cloudbuild\.yaml$|\.gcloudignore$)'
+          w=false; d=false
+          if grep -Eq "$both|^worker/" <<<"$files"; then w=true; fi
+          if grep -Eq "$both|^dashboard/" <<<"$files"; then d=true; fi
+          case "$w$d" in
+            truetrue) target=both;; truefalse) target=worker;; falsetrue) target=dashboard;;
+            *) echo 'Nothing to deploy'; exit 0;;
+          esac
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f "target=$target"
+          # Follow the deploy, so that a failure also fails this run and GitHub reports it.
+          run=''
+          for _ in $(seq 12); do
+            sleep 5
+            run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy.yml --event workflow_dispatch \
+              --commit "$merged" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+            if [ -n "$run" ]; then break; fi
+          done
+          test -n "$run"
+          gh run watch "$run" --repo "$GITHUB_REPOSITORY" --exit-status --interval 15 > /dev/null
+          echo "Deployed $target in run $run"

@@ -248,9 +248,9 @@ Each part gets its own image, built by Cloud Build from the exact commit and dep
 
 ### Getting updates from the original project
 
-In a fork, `.github/workflows/sync-upstream.yml` looks for new commits in the original project once a day. If there are any, it runs the tests on the merged result and opens a pull request that says whether it is safe to merge. Merging it keeps the fork's own changes and deploys as usual; nothing is merged automatically. Changes under `infra/` still need `terraform apply` by hand.
+In a fork, `.github/workflows/sync-upstream.yml` looks for new commits in the original project twice a day. If they merge cleanly with the fork's own changes and the tests pass on the result, it merges and deploys them through a pull request. The pull request waits for you, and is assigned to you, if there is a conflict, a failed test, or a change to `infra/` (needs `terraform apply` by hand) or to the GitHub workflows. This runs the original project's code with your keys without a review; to stop that, disable the workflow in the **Actions** tab.
 
-Turn on Actions in the fork's **Actions** tab, and let it open pull requests, using merge commits only so Git remembers what has already been taken over:
+Turn on Actions in the fork's **Actions** tab, and let workflows open pull requests, using merge commits only so Git remembers what has already been taken over:
 
 ```bash
 gh api -X PUT "repos/$GITHUB_REPO/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true
