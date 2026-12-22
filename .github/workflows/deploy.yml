@@ -169,6 +169,8 @@ jobs:
           ACCESS_TEAM_DOMAIN: ${{ secrets.ACCESS_TEAM_DOMAIN }}
           ACCESS_AUD: ${{ secrets.ACCESS_AUD }}
           ACCESS_EMAILS: ${{ secrets.ACCESS_EMAILS }}
+          # Google login without a domain: set the repository variable DASHBOARD_LOGIN to iap.
+          IAP_AUDIENCE: ${{ vars.DASHBOARD_LOGIN == 'iap' && format('/projects/{0}/locations/{1}/services/jobs-digest-dashboard', secrets.GCP_PROJECT_NUMBER, vars.GCP_REGION || 'europe-west3') || '' }}
         run: |
           set -euo pipefail
           current="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)"
@@ -182,5 +184,5 @@ jobs:
             --image="$REGISTRY/dashboard@$digest" \
             --service-account="jobs-digest-dashboard@$SA_DOMAIN" \
             --set-secrets=/secrets/dashboard-password/value=jobs-digest-dashboard-password:latest,/secrets/dashboard-session/value=jobs-digest-dashboard-session:latest \
-            --set-env-vars="STATE_BUCKET=$STATE_BUCKET,EMAIL_TO=$EMAIL_TO,GCP_PROJECT=$PROJECT,GCP_REGION=$REGION,JOB_NAME=jobs-digest,SCHEDULE_TIMEZONE=$SCHEDULE_TIMEZONE,ACCESS_TEAM_DOMAIN=$ACCESS_TEAM_DOMAIN,ACCESS_AUD=$ACCESS_AUD,ACCESS_EMAILS=$emails" \
+            --set-env-vars="STATE_BUCKET=$STATE_BUCKET,EMAIL_TO=$EMAIL_TO,GCP_PROJECT=$PROJECT,GCP_REGION=$REGION,JOB_NAME=jobs-digest,SCHEDULE_TIMEZONE=$SCHEDULE_TIMEZONE,ACCESS_TEAM_DOMAIN=$ACCESS_TEAM_DOMAIN,ACCESS_AUD=$ACCESS_AUD,ACCESS_EMAILS=$emails,IAP_AUDIENCE=$IAP_AUDIENCE" \
             --min-instances=0 --max-instances=1 --memory=256Mi --cpu=1 --concurrency=20 --quiet

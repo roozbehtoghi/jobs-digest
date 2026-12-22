@@ -2,6 +2,9 @@
 
 Optionally behind Cloudflare Access (e.g. Google login): when ACCESS_TEAM_DOMAIN and ACCESS_AUD are set, every
 request must carry a valid Access token for an allowed email, so the Cloud Run URL can't be used to skip it.
+
+Or behind Google's Identity-Aware Proxy on the run.app address, with no domain needed: when IAP_AUDIENCE is set,
+every request must carry a valid IAP token for an email in ACCESS_EMAILS.
 """
 import base64
 import datetime as dt
@@ -39,6 +42,7 @@ PREVIEW = '/static/didi-v1.png'
 PUBLIC = {'/', '/healthz', PREVIEW}
 ACCESS_TEAM = os.environ.get('ACCESS_TEAM_DOMAIN', '').strip().removeprefix('https://').strip('/')
 ACCESS_AUD = os.environ.get('ACCESS_AUD', '').strip()
+IAP_AUDIENCE = os.environ.get('IAP_AUDIENCE', '').strip()  # /projects/NUMBER/locations/REGION/services/NAME
 ACCESS_EMAILS = {e.lower() for e in re.split(r'[\s,;]+', os.environ.get('ACCESS_EMAILS', '')) if e}
 
 
@@ -49,8 +53,10 @@ def read_secret(path):
         return ''
 
 
-if bool(ACCESS_TEAM) != bool(ACCESS_AUD) or (ACCESS_EMAILS and not ACCESS_AUD):
+if bool(ACCESS_TEAM) != bool(ACCESS_AUD) or (ACCESS_EMAILS and not (ACCESS_AUD or IAP_AUDIENCE)):
     raise RuntimeError('Incomplete Cloudflare Access configuration')
+if IAP_AUDIENCE and (ACCESS_AUD or not ACCESS_EMAILS):
+    raise RuntimeError('IAP needs ACCESS_EMAILS and cannot be combined with Cloudflare Access')
 app = Flask(__name__)
 app.template_filter('safe_url')(config.safe_url)
 app.secret_key = read_secret('/secrets/dashboard-session/value') or secrets.token_urlsafe(32)
@@ -116,11 +122,11 @@ def note_failure(ip):
 
 
 def access_on():
-    return bool(ACCESS_TEAM and ACCESS_AUD)
+    return bool(IAP_AUDIENCE or (ACCESS_TEAM and ACCESS_AUD))
 
 
 def login_required(view):
-    """With Cloudflare Access on, the Google login (checked in cloudflare_access) is the only login.
+    """With Cloudflare Access or IAP on, the Google login (checked in google_login) is the only login.
     Without it, the dashboard password is."""
     @wraps(view)
     def wrapper(*args, **kwargs):
@@ -138,25 +144,36 @@ _jwks = None
 
 
 def access_email(token):
-    """The email in a valid Cloudflare Access token if it is allowed, else None."""
+    """The email in a valid Cloudflare Access or IAP token if it is allowed, else None."""
     global _jwks
+    if IAP_AUDIENCE:
+        certs, algorithm = 'https://www.gstatic.com/iap/verify/public_key-jwk', 'ES256'
+        audience, issuer = IAP_AUDIENCE, 'https://cloud.google.com/iap'
+    else:
+        certs, algorithm = f'https://{ACCESS_TEAM}/cdn-cgi/access/certs', 'RS256'
+        audience, issuer = ACCESS_AUD, f'https://{ACCESS_TEAM}'
     if _jwks is None:
-        _jwks = jwt.PyJWKClient(f'https://{ACCESS_TEAM}/cdn-cgi/access/certs', cache_keys=True, lifespan=3600)
+        _jwks = jwt.PyJWKClient(certs, cache_keys=True, lifespan=3600)
     try:
         key = _jwks.get_signing_key_from_jwt(token).key
-        claims = jwt.decode(token, key, algorithms=['RS256'], audience=ACCESS_AUD, issuer=f'https://{ACCESS_TEAM}', leeway=30)
+        claims = jwt.decode(token, key, algorithms=[algorithm], audience=audience, issuer=issuer, leeway=30)
     except Exception as exc:
-        LOG.warning('Rejected Cloudflare Access token: %s', type(exc).__name__)
+        LOG.warning('Rejected Google login token: %s', type(exc).__name__)
         return None
     email = str(claims.get('email') or '').lower()
+    if IAP_AUDIENCE:
+        return email if email in ACCESS_EMAILS else None
     return email if email and (not ACCESS_EMAILS or email in ACCESS_EMAILS) else None
 
 
 @app.before_request
-def cloudflare_access():
+def google_login():
     if not access_on() or request.path in PUBLIC:
         return
-    token = request.headers.get('Cf-Access-Jwt-Assertion') or request.cookies.get('CF_Authorization', '')
+    if IAP_AUDIENCE:
+        token = request.headers.get('X-Goog-IAP-JWT-Assertion', '')
+    else:
+        token = request.headers.get('Cf-Access-Jwt-Assertion') or request.cookies.get('CF_Authorization', '')
     email = access_email(token) if token else None
     if not email:
         abort(403)
@@ -196,7 +213,7 @@ def healthz():
 @app.get('/')
 def welcome():
     """Public entry page. With Google login on, its button leads to APP, which Cloudflare Access guards."""
-    if not access_on():
+    if IAP_AUDIENCE or not access_on():  # IAP already guards every path, so there is no public entry page
         return redirect(APP)
     # The Worker overwrites X-Forwarded-Host with the public hostname before proxying to Cloud Run.
     host = request.headers.get('X-Forwarded-Host', '')
@@ -232,6 +249,8 @@ def logout():
     session.clear()
     if not access_on():
         return redirect(APP + '/login')
+    if IAP_AUDIENCE:  # clears IAP's cookies for this app; Google may sign the same account in again silently
+        return redirect(APP + '?gcp-iap-mode=CLEAR_LOGIN_COOKIE')
     # Show the entry page; its script calls Cloudflare's logout endpoint (ending the Access session for every
     # app) in the background, then settles on '/'. Cloudflare's own logged-out page is never shown.
     resp = app.make_response(render_template('welcome.html', app_url=APP, signing_out=True))

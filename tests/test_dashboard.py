@@ -73,6 +73,7 @@ class DashboardTests(unittest.TestCase):
         patch.object(self.d.config, 'save', side_effect=self.fake_save).start()
         patch.object(self.d, 'read_json', return_value={}).start()
         patch.object(self.d, 'bucket', return_value=MagicMock()).start()
+        patch.object(self.d, 'IAP_AUDIENCE', '').start()
         patch.object(self.d, 'ACCESS_TEAM', '').start()  # Access has its own tests below; CI may have it configured
         self.addCleanup(patch.stopall)
         self.c = self.d.app.test_client()
@@ -204,7 +205,7 @@ class CloudflareAccessTests(unittest.TestCase):
         signing = MagicMock()
         signing.get_signing_key_from_jwt.return_value = MagicMock(key=self.key.public_key())
         for name, value in (('ACCESS_TEAM', 'team.cloudflareaccess.com'), ('ACCESS_AUD', 'aud123'),
-                            ('ACCESS_EMAILS', {'me@example.com'}), ('_jwks', signing)):
+                            ('IAP_AUDIENCE', ''), ('ACCESS_EMAILS', {'me@example.com'}), ('_jwks', signing)):
             patcher = patch.object(dashboard, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -285,6 +286,65 @@ class CloudflareAccessTests(unittest.TestCase):
         with patch.object(self.d, 'ACCESS_TEAM', ''):
             self.assertEqual(self.status(), 200)                  # the password page
             self.assertEqual(self.c.get('/').headers['Location'], '/app')
+
+
+class IapTests(unittest.TestCase):
+    """The dashboard accepts only requests that passed Google's Identity-Aware Proxy as an allowed email."""
+    AUD = '/projects/123/locations/europe-west3/services/jobs-digest-dashboard'
+
+    def setUp(self):
+        import time as _time
+        from cryptography.hazmat.primitives.asymmetric import ec
+        import app as dashboard
+        import jwt as pyjwt
+        self.d, self.jwt, self.now = dashboard, pyjwt, int(_time.time())
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        signing = MagicMock()
+        signing.get_signing_key_from_jwt.return_value = MagicMock(key=self.key.public_key())
+        for name, value in (('IAP_AUDIENCE', self.AUD), ('ACCESS_TEAM', ''), ('ACCESS_AUD', ''),
+                            ('ACCESS_EMAILS', {'me@example.com'}), ('_jwks', signing)):
+            patcher = patch.object(dashboard, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.c = dashboard.app.test_client()
+
+    def token(self, **over):
+        claims = {'email': 'me@example.com', 'aud': self.AUD, 'iss': 'https://cloud.google.com/iap',
+                  'iat': self.now, 'exp': self.now + 600}
+        claims.update(over)
+        return self.jwt.encode(claims, self.key, algorithm='ES256')
+
+    def status(self, token=None, header='X-Goog-IAP-JWT-Assertion'):
+        return self.c.get('/app/login', headers={header: token} if token else {}).status_code
+
+    def test_only_a_valid_token_for_an_allowed_email_gets_in(self):
+        self.assertEqual(self.status(self.token()), 302)       # /app/login -> /app: no password with Google login
+        self.assertEqual(self.status(), 403)
+        self.assertEqual(self.status(self.token(email='other@example.com')), 403)
+        self.assertEqual(self.status(self.token(email='')), 403)
+        self.assertEqual(self.status(self.token(aud=self.AUD + '-other')), 403)
+        self.assertEqual(self.status(self.token(exp=self.now - 120)), 403)
+        self.assertEqual(self.status(self.token(iss='https://evil.example.com')), 403)
+        self.assertEqual(self.status('not-a-token'), 403)
+        self.assertEqual(self.status(self.token(), header='Cf-Access-Jwt-Assertion'), 403)
+
+    def test_an_empty_allow_list_lets_nobody_in(self):
+        with patch.object(self.d, 'ACCESS_EMAILS', set()):
+            self.assertEqual(self.status(self.token()), 403)
+
+    def test_front_page_leads_to_the_app_and_sign_out_clears_the_iap_login(self):
+        self.assertEqual(self.c.get('/').headers['Location'], '/app')
+        head = {'X-Goog-IAP-JWT-Assertion': self.token()}
+        cfg = config.validate({})
+        with patch.object(self.d.config, 'load', return_value=(cfg, 1, None)), patch.object(self.d, 'read_json', return_value={}), \
+                patch.object(self.d, 'bucket', return_value=MagicMock()), patch.object(self.d, 'openrouter_models', return_value={}):
+            page = self.c.get('/app', headers=head)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('Signed in as me@example.com', page.get_data(as_text=True))
+        with self.c.session_transaction() as sess:
+            csrf = sess['csrf']
+        out = self.c.post('/app/logout', data={'csrf': csrf}, headers=head)
+        self.assertEqual(out.headers['Location'], '/app?gcp-iap-mode=CLEAR_LOGIN_COOKIE')
 
 
 if __name__ == '__main__': unittest.main()

@@ -193,6 +193,24 @@ gh workflow run deploy.yml --repo "$GITHUB_REPO" -f target=dashboard
 
 Visitors then see a dark entry page at `/` with one **Continue with Google** button (the logo is [`dashboard/templates/_logo.html`](dashboard/templates/_logo.html); swap in your own). Only `/app`, the dashboard, is behind the Google login, and there is no password step. After the redeploy the dashboard also refuses any request without a valid Access login, so its `run.app` address can't be used to skip it. **Sign out** ends the Google session too.
 
+### 5c. Optional: Google login without a domain
+
+Puts Google's [Identity-Aware Proxy](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) on the dashboard's `run.app` address, so steps 5 and 5b aren't needed. Do this instead of the `allUsers` grant in `infra/README.md`. For a personal Gmail account, first create an **External** OAuth consent screen and a **Web application** OAuth client in the console, with the redirect URI `https://iap.googleapis.com/v1/oauth/clientIds/CLIENT_ID:handleRedirect`.
+
+```bash
+gcloud run services update jobs-digest-dashboard --region=$REGION --project=$PROJECT_ID --iap
+gcloud run services add-iam-policy-binding jobs-digest-dashboard --region=$REGION --project=$PROJECT_ID \
+  --member=serviceAccount:service-$PROJECT_NUMBER@gcp-sa-iap.iam.gserviceaccount.com --role=roles/run.invoker
+gcloud iap settings set iap-oauth.yaml --project=$PROJECT_ID --resource-type=cloud-run --region=$REGION --service=jobs-digest-dashboard
+gcloud iap web add-iam-policy-binding --member=user:me@gmail.com --role=roles/iap.httpsResourceAccessor \
+  --region=$REGION --resource-type=cloud-run --service=jobs-digest-dashboard --project=$PROJECT_ID
+gh secret set ACCESS_EMAILS --repo "$GITHUB_REPO"          # me@gmail.com
+gh variable set DASHBOARD_LOGIN --body iap --repo "$GITHUB_REPO"
+gh workflow run deploy.yml --repo "$GITHUB_REPO" -f target=dashboard
+```
+
+The app checks IAP's signed token and `ACCESS_EMAILS` on every request, and the password is no longer used.
+
 ### 6. Make it yours and check it works
 
 1. **In the dashboard:** replace the **profile**, **keywords**, **countries**, **keyword pass** terms and **email title** with the answers from step 1, then save.
