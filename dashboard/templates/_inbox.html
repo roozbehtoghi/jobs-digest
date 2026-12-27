@@ -16,7 +16,8 @@
           {{ avatar(j.company) }}
           <span class="job-info">
             <span class="job-top"><strong title="{{ j.title }}">{{ j.title }}</strong>{% if j.latest %}<small class="fresh" title="From the latest digest">New</small>{% endif %}</span>
-            <span class="job-sub"><span class="job-line">{% if j.verify %}<span class="check-dot" title="Check the remote or location details"></span>{% endif %}<span class="company">{{ j.company }}</span> · {{ j.arrangement }}{% if j.location and j.location != j.arrangement %} · {{ j.location }}{% endif %}</span><span class="job-date" data-when="{{ j.date or '' }}">{{ j.date or '' }}</span></span>
+            <span class="job-sub"><span class="job-line">{% if j.verify %}<span class="check-dot" title="Check the remote or location details"></span>{% endif %}<span class="company">{{ j.company }}</span></span><span class="job-date" data-when="{{ j.date or '' }}">{{ j.date or '' }}</span></span>
+            <span class="job-line job-place">{{ j.arrangement }}{% if j.location and j.location != j.arrangement %} · {{ j.location }}{% endif %}</span>
           </span>
         </button>
         {% endfor %}
@@ -60,10 +61,11 @@
       <div class="job-main">
         {% if j.ai.summary %}<p>{{ j.ai.summary }}</p>{% endif %}
         {% if j.ai.why %}<h3>{{ icon('spark') }} Why it matched</h3><p>{{ j.ai.why }}</p>{% endif %}
-        {% set checks = ((j.flags or []) + (j.ai.concerns or []))|unique|list %}
-        {% if checks %}<h3>Before applying</h3><ul>{% for point in checks %}<li>{{ point }}</li>{% endfor %}</ul>{% endif %}
         {% if not j.url %}<p class="muted">No valid link was provided for this listing.</p>{% endif %}
       </div>
+      <div class="job-side">
+      {% set checks = ((j.flags or []) + (j.ai.concerns or []))|unique|list %}
+      {% if checks %}<section class="before"><strong>Before applying</strong><ul>{% for point in checks %}<li>{{ point }}</li>{% endfor %}</ul></section>{% endif %}
       <aside class="evidence {{ 'needs-check' if j.verify }}">
         <strong>{{ 'Needs verification' if j.verify else 'Evidence from the listing' }}</strong>
         {% for field in j.evidence %}
@@ -72,6 +74,8 @@
         </div>
         {% endfor %}
       </aside>
+      </div>
+      <section class="job-ad"><h3>The full ad</h3><div class="ad-text"></div></section>
       </div>
     </article>
   </template>

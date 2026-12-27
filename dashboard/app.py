@@ -26,6 +26,7 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.auth.transport.requests import AuthorizedSession
 from google.cloud import storage
 
+import ad_text
 import applications
 import archive
 import config
@@ -333,6 +334,14 @@ def jobs_csv():
     resp = Response(archive.rows(bucket()), mimetype='text/csv')  # streamed: six months of ads can be tens of MB
     resp.headers.set('Content-Disposition', 'attachment', filename=f'jobs-{dt.date.today()}.csv')
     return resp
+
+
+@app.get(APP + '/ad/<key>')
+@login_required
+def job_ad(key):
+    """The full ad, loaded when a job is opened: all of them together would make the page several times larger."""
+    job = inbox.find(bucket(), key)
+    return {'blocks': ad_text.blocks(job['ad'])} if job else ({'blocks': []}, 404)
 
 
 @app.post(APP + '/inbox')
