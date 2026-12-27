@@ -89,7 +89,7 @@
           if (!confirm('Delete this application?')) return;
           try { await call('/' + i.id + '/delete', {}); await refresh(); } catch (e) { say(e.message); }
         }}))));
-      bar();
+      bar(); matchCard(); badges();
     }
 
     /* writing, then checking: two requests, so neither runs into the proxy's time limit */
@@ -105,9 +105,9 @@
     }
 
     /* on the job ad in the inbox */
-    const strip = $('#tailor-bar'), button = $('#tailor-job'), runs = {}, asking = new Set();
+    const strip = $('#tailor-bar'), button = $('#tailor-job'), runs = {}, asking = new Map();
     let current = ($('.job-row[aria-current=true]') || {dataset: {}}).dataset.id || '';
-    document.addEventListener('job-shown', e => { current = e.detail; bar(); });
+    document.addEventListener('job-shown', e => { current = e.detail; bar(); matchCard(); });
     const hasAd = id => $('.job-row[data-id="' + id + '"]').dataset.ad === '1';
     async function tailor(id, ad) {
       if (runs[id] && runs[id].text) return;
@@ -119,8 +119,59 @@
     }
     button.onclick = () => {
       if (!data || !data.cv) { location.hash = 'applications'; say('Add your CV here first. Then press Tailor CV on the job.'); return; }
-      if (hasAd(current)) tailor(current); else { asking.add(current); bar(); $('textarea', strip).focus(); }
+      if (hasAd(current)) tailor(current); else { asking.set(current, ['Tailor CV and letter', tailor]); bar(); $('textarea', strip).focus(); }
     };
+
+    /* compatibility: only when asked, one ad at a time */
+    const assess = $('#match-job'), assessing = {}, LEVEL = {low: 'Low', medium: 'Medium', high: 'High', ideal: 'Ideal applicant'};
+    async function compare(id, ad) {
+      if (assessing[id] && !assessing[id].error) return;
+      asking.delete(id); assessing[id] = {}; bar(); matchCard();
+      try { data.matches[id] = await call('/match', {job: id, ad: ad || ''}); delete assessing[id]; }
+      catch (e) { assessing[id] = {error: e.message}; }
+      matchCard(); badges();
+    }
+    assess.onclick = () => {
+      if (!data || !data.cv) { location.hash = 'applications'; say('Add your CV here first. Then press Assess compatibility on the job.'); return; }
+      if (hasAd(current)) compare(current); else { asking.set(current, ['Assess compatibility', compare]); bar(); $('textarea', strip).focus(); }
+    };
+    function meter(m) {
+      const steps = Object.keys(LEVEL), at = steps.indexOf(m.level);
+      return el('div', {className: 'fit-meter', role: 'img', 'aria-label': LEVEL[m.level] + ', ' + m.score + ' of 100'}, ...steps.map((s, i) => el('i', {className: i <= at ? 'on' : ''})));
+    }
+    function matchCard() {
+      const run = assessing[current], m = data && data.matches[current], article = $('#job-content article');
+      assess.disabled = !!(run && !run.error);
+      $('span', assess).textContent = m ? 'Assess again' : 'Assess compatibility';
+      if (!article) return;
+      $$('.fit', article).forEach(n => n.remove());
+      let card = null;
+      if (run && !run.error) card = el('section', {className: 'fit'}, el('div', {className: 'busy', textContent: 'Comparing your CV with this ad, about 30 seconds. You can keep browsing.'}));
+      else if (run) card = el('section', {className: 'fit'}, el('span', {className: 'err', textContent: run.error}));
+      else if (m) {
+        const order = {missing: 0, partly: 1, met: 2}, count = k => m.requirements.filter(r => r.match === k).length;
+        const rows = [...m.requirements].sort((a, b) => b.must - a.must || order[a.match] - order[b.match]);
+        card = el('section', {className: 'fit fit-' + m.level},
+          el('div', {className: 'fit-head'}, el('div', {}, el('span', {className: 'hint', textContent: 'Your compatibility'}), el('b', {textContent: LEVEL[m.level]})),
+            el('span', {className: 'spacer'}), el('span', {className: 'fit-score'}, el('b', {textContent: m.score}), '/100')),
+          meter(m), el('p', {textContent: m.verdict}),
+          m.outdated && el('p', {className: 'hint', textContent: 'Your CV changed since. Assess again for a fresh score.'}),
+          el('details', {}, el('summary', {textContent: count('met') + ' met, ' + count('partly') + ' partly, ' + count('missing') + ' missing'}),
+            el('div', {className: 'needs'}, ...rows.map(r => el('div', {className: 'need'},
+              el('span', {className: r.match, title: r.match, textContent: {met: '✓', partly: '~', missing: '–'}[r.match]}),
+              el('div', {}, el('b', {textContent: r.text}), el('span', {className: 'muted', textContent: r.must ? '' : ' · nice to have'}),
+                el('div', {textContent: r.note}), el('div', {className: 'hint', textContent: 'Ad: “' + r.quote + '”'}),
+                r.evidence.length ? el('div', {className: 'hint', textContent: 'CV: ' + r.evidence.join(' · ')}) : null)))),
+            el('p', {className: 'hint', textContent: 'Scored by ' + m.model + ' on ' + days(m.at) + '. An estimate, not what the employer sees.'})));
+      }
+      if (card) { const meta = [...$$('.job-meta,.job-pay,.job-skills', article)].pop(); meta.after(card); }
+    }
+    function badges() {
+      $$('.job-row').forEach(row => {
+        const m = data.matches[row.dataset.id]; $$('.fit-tag', row).forEach(n => n.remove());
+        if (m) $('.job-line', row).append(el('span', {className: 'fit-tag fit-' + m.level, title: 'Your compatibility: ' + m.score + ' of 100', textContent: LEVEL[m.level]}));
+      });
+    }
     function bar() {
       const run = runs[current], done = data && current && data.items.find(i => i.job === current && i.status === 'ready');
       button.disabled = !!(run && run.text);
@@ -128,9 +179,9 @@
       let parts = [];
       if (run && run.text) parts = [el('div', {className: 'busy', textContent: run.text + ' You can keep browsing.'})];
       else if (asking.has(current)) {
-        const id = current, box = el('textarea', {'aria-label': 'Job ad', placeholder: 'Paste the whole ad'});
+        const id = current, [label, work] = asking.get(id), box = el('textarea', {'aria-label': 'Job ad', placeholder: 'Paste the whole ad'});
         parts = ['The job board didn\'t give us the full ad. Open it, copy the text and paste it here.', box,
-          el('div', {className: 'row'}, el('button', {type: 'button', className: 'primary', textContent: 'Tailor CV and letter', on: () => tailor(id, box.value)}),
+          el('div', {className: 'row'}, el('button', {type: 'button', className: 'primary', textContent: label, on: () => work(id, box.value)}),
             el('button', {type: 'button', className: 'ghost', textContent: 'Cancel', on: () => { asking.delete(id); bar(); }}))];
       } else if (run && run.error) parts = [el('span', {className: 'err', textContent: run.error})];
       else if (done) parts = [el('div', {className: 'row'}, el('b', {textContent: 'Tailored ' + days(done.at)}), el('span', {className: 'spacer'}),

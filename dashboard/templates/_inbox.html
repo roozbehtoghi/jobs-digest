@@ -4,7 +4,7 @@
 <section id="tab-leads" role="region" aria-label="Job inbox" data-position="{{ position }}">
   <div class="row review-heading">
     <div><h1 id="folder-heading">Inbox</h1>
-      <span class="hint">{% if digest.at %}Latest digest <span data-when="{{ digest.at }}">{{ digest.at[:10] }}</span> · Unsorted jobs stay for 14 days{% else %}Your first digest will appear here{% endif %}</span>
+      <span class="hint">{% if digest.at %}Latest digest <span data-when="{{ digest.at }}">{{ digest.at[:10] }}</span> · Unsorted jobs stay for 14 days, their ads for 6 months{% else %}Your first digest will appear here{% endif %}</span>
     </div>
     <span class="spacer"></span>
     <div id="review-progress" hidden><span></span><progress aria-label="Reviewed this session"></progress></div>
@@ -42,6 +42,7 @@
         <button data-move="applied">{{ icon('applied') }}Mark applied</button>
         <button data-move="passed" title="Irrelevant: never show this job again (X)">Irrelevant</button>
         <button data-move="inbox">Restore</button>
+        <button id="match-job" type="button" title="Let AI score how well your CV fits this job, about 30 seconds">{{ icon('gauge') }}<span>Assess compatibility</span></button>
         <button id="tailor-job" type="button" title="Write a CV and cover letter for this job, about 30 seconds and $0.03">{{ icon('spark') }}<span>Tailor CV</span></button>
         <a id="open-ad" class="btn" target="_blank" rel="noopener noreferrer">Open ad {{ icon('external') }}</a>
       </div>
@@ -51,6 +52,7 @@
     <span role="status" id="job-notice"></span>
     <button id="undo-move" class="ghost" hidden>Undo</button>
     <span class="spacer"></span>
+    <a href="/app/jobs.csv" class="hint" title="Every relevant job of the last 6 months with its full ad, for your own analysis">Download all jobs (CSV)</a>
     <span class="keys">J / K · Move &nbsp;&nbsp; S · Save &nbsp;&nbsp; X · Irrelevant</span>
   </div>
   {% set skill_names = {'eks':'EKS','kubernetes':'Kubernetes','terraform':'Terraform','terragrunt':'Terragrunt','aws':'AWS','argocd':'GitOps','security':'Security'} %}

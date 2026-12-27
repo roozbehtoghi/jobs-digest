@@ -230,6 +230,9 @@
         <div class="field"><label class="f" for="cv_model">CV writing model</label>
           <input id="cv_model" type="text" name="cv_model" value="{{ cfg.cv_model }}" list="models" spellcheck="false" required>
           <div class="hint">{{ cv_price or 'Price unknown.' }} Writes your tailored CV and letter.</div></div>
+        <div class="field"><label class="f" for="match_model">Compatibility model</label>
+          <input id="match_model" type="text" name="match_model" value="{{ cfg.match_model }}" list="models" spellcheck="false" required>
+          <div class="hint">{{ match_price or 'Price unknown.' }} Scores your CV against an ad when you press Assess compatibility.</div></div>
         <div class="field"><label class="f" for="ai_reasoning_effort">Reasoning effort</label>
           <select id="ai_reasoning_effort" name="ai_reasoning_effort">{% for e in efforts %}<option value="{{ e }}" {% if e == cfg.ai_reasoning_effort %}selected{% endif %}>{{ e }}</option>{% endfor %}</select>
           <div class="hint">Higher is slower and costs more.</div></div>

@@ -24,7 +24,6 @@
       $('#job-next').disabled = !row || i === visible.length - 1;
       rows.forEach(el => el.setAttribute('aria-current', el === row ? 'true' : 'false'));
       actions.hidden = !row;
-      document.dispatchEvent(new CustomEvent('job-shown', {detail: row ? row.dataset.id : ''}));
       if (!row) {
         const empty = document.createElement('div');
         empty.className = 'empty';
@@ -35,12 +34,14 @@
           : folder === 'inbox' ? 'Nothing left to review. New jobs will appear after the next search.'
           : 'No jobs in this folder yet.';
         content.replaceChildren(empty);
+        document.dispatchEvent(new CustomEvent('job-shown', {detail: ''}));
         return;
       }
       const template = document.getElementById('job-' + row.dataset.id);
       content.style.setProperty('--hue', row.style.getPropertyValue('--hue'));
       content.replaceChildren(template.content.cloneNode(true));
       content.scrollTop = 0;
+      document.dispatchEvent(new CustomEvent('job-shown', {detail: row.dataset.id}));
       const link = $('#open-ad');
       link.hidden = !template.dataset.link;
       link.href = template.dataset.link;

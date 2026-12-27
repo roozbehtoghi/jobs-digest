@@ -12,14 +12,17 @@ from flask import Blueprint, Response, abort, request
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
 import config
+import compat
 import cv_pdf
 import cv_tailor
 import cv_text
 import inbox
 
 CV, LETTER, INDEX = 'applications/cv.json', 'applications/letter.json', 'applications/index.json'
+MATCHES = 'applications/matches.json'  # {job id: compatibility result}, newest last
 ID = re.compile(r'[0-9a-f]{16}')
 KEEP = 200
+KEEP_MATCHES = 200
 
 
 class Changed(Exception):
@@ -196,7 +199,39 @@ def create(bucket_of, login_required, api_key):
                                    'roles': [', '.join(x for x in (r['title'], r['company']) if x) for r in profile['roles']],
                                    'missed': profile['missed'], 'text': cv['text']},
                 'letter': letter.get('text') and {'file': letter['file'], 'at': letter['at'], 'text': letter['text']},
-                'items': load(bucket_of(), INDEX)[0].get('items', [])}
+                'items': load(bucket_of(), INDEX)[0].get('items', []),
+                'matches': {k: dict(m, outdated=m['cv'] != cv.get('at')) for k, m in load(bucket_of(), MATCHES)[0].items()}}
+
+    @bp.post('/match')
+    @login_required
+    def match():
+        """Score the CV against one job from the inbox."""
+        def run():
+            cv = load(bucket_of(), CV)[0]
+            if not cv:
+                raise cv_tailor.TailorError('Upload your CV first.')
+            job_id = request.form.get('job', '')
+            job = inbox.find(bucket_of(), job_id)
+            if not job:
+                raise cv_tailor.TailorError('That job is no longer in the inbox. Reload the page.')
+            ad = job['ad'] or request.form.get('ad', '').strip()[:cv_tailor.AD_CHARS]
+            if len(ad) < 200:
+                raise cv_tailor.TailorError('Paste the full job ad, so there is something to compare with.')
+            cfg, _, _ = config.load(bucket_of())
+            model = cv_tailor.Model(key(), cfg['match_model'])
+            result = compat.assess(model, cv['profile'], {'title': job['title'] or '', 'company': job['company'] or '', 'ad': ad})
+            result.update(at=now(), cv=cv['at'], model=model.name, cost=round(model.spent, 5))
+            for _ in range(4):
+                saved, generation = load(bucket_of(), MATCHES)
+                saved.pop(job_id, None)
+                saved[job_id] = result
+                try:
+                    save(bucket_of(), MATCHES, dict(list(saved.items())[-KEEP_MATCHES:]), generation)
+                    return result
+                except Changed:  # another ad was assessed at the same time
+                    continue
+            raise Changed
+        return reply(run)
 
     @bp.post('/cv')
     @login_required
@@ -228,7 +263,8 @@ def create(bucket_of, login_required, api_key):
         if what == 'all':
             for item in load(bucket_of(), INDEX)[0].get('items', []):
                 remove(bucket_of(), path(item['id']))
-        names = {'cv': [CV], 'letter': [LETTER], 'all': [CV, LETTER, INDEX]}.get(what)
+        # Compatibility results quote the CV.
+        names = {'cv': [CV, MATCHES], 'letter': [LETTER], 'all': [CV, LETTER, INDEX, MATCHES]}.get(what)
         if not names:
             abort(400)
         for name in names:
