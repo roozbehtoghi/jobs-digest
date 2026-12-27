@@ -80,6 +80,39 @@ class Model:
         except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
             raise TailorError('The AI gave an unusable answer. Try again.') from exc
 
+    def stream(self, feature, messages, max_tokens):
+        """Plain text, piece by piece as the model writes it."""
+        body = {'model': self.name, 'messages': messages, 'stream': True, 'max_tokens': max_tokens, 'reasoning': {'effort': self.effort},
+                'provider': {'require_parameters': True, 'data_collection': 'deny'}, 'usage': {'include': True}}
+        wrote, reason = False, ''
+        try:
+            with requests.post(URL, json=body, timeout=(10, 85), stream=True, headers=config.openrouter_headers(self.api_key, feature)) as r:
+                if r.status_code == 402:
+                    raise TailorError('OpenRouter credit is used up. Top it up and try again.')
+                if not r.ok:
+                    LOG.warning('OpenRouter %s for %s (%s): %s', r.status_code, self.name, feature, r.text[:300])
+                    raise TailorError(f'OpenRouter refused the request ({r.status_code}). Try another model.')
+                for line in r.iter_lines():
+                    if not line.startswith(b'data: ') or line == b'data: [DONE]':  # the rest are keep-alive comments
+                        continue
+                    data = json.loads(line[6:])
+                    self.spent += float((data.get('usage') or {}).get('cost') or 0)
+                    if data.get('error'):
+                        LOG.warning('OpenRouter error for %s (%s): %s', self.name, feature, str(data['error'])[:300])
+                        raise TailorError('The AI stopped in the middle of its answer. Try again.')
+                    choice = (data.get('choices') or [{}])[0]
+                    reason = choice.get('finish_reason') or reason
+                    text = (choice.get('delta') or {}).get('content')
+                    if text:
+                        wrote = True
+                        yield text
+        except (requests.RequestException, ValueError) as exc:
+            raise TailorError('The AI did not answer in time. Try again.') from exc
+        if not wrote:
+            raise TailorError('The AI gave no answer. Try again or pick another model.')
+        if reason == 'length':
+            yield '\n\n(The answer was cut off here because it got too long.)'
+
 
 # ---------- reading the CV ----------
 
