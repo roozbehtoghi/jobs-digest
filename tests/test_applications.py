@@ -66,6 +66,9 @@ LETTER = {'contact': 'Nobody Named', 'paragraphs': [[{'text': 'At Acme I operate
                                                    [{'text': 'I have 9 years of experience.', 'sources': ['r1b1']}, {'text': 'I would be glad to talk.', 'sources': []}]]}
 
 
+REAL_MODEL = t.Model
+
+
 class Fake:
     """Answers by schema; the checker approves everything unless told otherwise."""
     def __init__(self, fixes=None, refuse=()):
@@ -356,6 +359,55 @@ class RouteTests(unittest.TestCase):
         self.assertIn('no longer', self.post('/match', job='nope').json['error'])
         self.post('/forget', what='cv')
         self.assertNotIn('applications/matches.json', self.bucket.data)
+
+    def test_chat_knows_the_cv_and_the_ad_and_is_kept(self):
+        url, name, sent = '/chat/' + inbox.job_id(self.job), 'openai/gpt-6-luna', []
+
+        def stream(model, feature, messages, max_tokens):
+            sent.append((model.name, feature, messages))
+            model.spent = 0.001
+            yield from ('You know ', 'Terraform.')
+        self.assertIn('Upload your CV', self.post(url, text='Hi', model=name).json['error'])
+        self.post('/cv', text=CV)
+        with patch.object(t, 'Model', REAL_MODEL), patch.object(REAL_MODEL, 'stream', stream):
+            got = self.post(url, text='Do I fit?', model=name).text
+            self.assertIn('data: {"text": "Terraform."}', got)
+            self.assertIn('"cost": 0.001', got)
+            self.post(url, text='And now?', model=name).text
+            for bad in (dict(text='', model=name), dict(text='x', model='some/other'), dict(text='x' * 20001, model=name)):
+                self.assertEqual(self.post(url, **bad).status_code, 400)
+            self.assertIn('no longer', self.post('/chat/nope', text='x', model=name).json['error'])
+        system = sent[0][2][0]['content'][0]['text']
+        self.assertEqual(sent[0][:2], (name, 'ad-chat'))
+        self.assertIn('Write Terraform modules.', system)
+        self.assertIn(AD.strip()[:60], system)
+        self.assertNotIn('alex@example.com', system)
+        self.assertEqual([m['content'] for m in sent[1][2][1:]], ['Do I fit?', 'You know Terraform.', 'And now?'])
+        self.assertEqual([m['role'] for m in self.get(url).json['messages']], ['user', 'assistant'] * 2)
+        self.post(url + '/clear')
+        self.assertEqual(self.get(url).json['messages'], [])
+
+    def test_failed_chat_answers_are_not_kept(self):
+        def stream(*a):
+            yield 'Half an ans'
+            raise t.TailorError('The AI stopped.')
+        self.post('/cv', text=CV)
+        url = '/chat/' + inbox.job_id(self.job)
+        with patch.object(t, 'Model', REAL_MODEL), patch.object(REAL_MODEL, 'stream', stream):
+            self.assertIn('data: {"error": "The AI stopped."}', self.post(url, text='Hi', model='openai/gpt-6-luna').text)
+        self.assertEqual(self.get(url).json['messages'], [])
+
+    def test_streamed_answers_are_read(self):
+        class Reply:
+            ok, status_code = True, 200
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def iter_lines(self):
+                yield from (b': OPENROUTER PROCESSING', b'', b'data: {"choices":[{"delta":{"content":"H\xc3\xa9"}}]}',
+                            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"cost":0.002}}', b'data: [DONE]')
+        with patch.object(t.requests, 'post', return_value=Reply()):
+            model = REAL_MODEL('k', 'x/y')
+            self.assertEqual((list(model.stream('ad-chat', [], 10)), model.spent), (['Hé'], 0.002))
 
     def test_score_bands(self):
         self.assertEqual([compat.level(s) for s in (100, 85, 84, 70, 69, 45, 44, 0)], ['ideal'] * 2 + ['high'] * 2 + ['medium'] * 2 + ['low'] * 2)

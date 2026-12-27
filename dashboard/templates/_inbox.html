@@ -30,6 +30,7 @@
         <button data-move="passed" title="Irrelevant: never show this job again (X)">Irrelevant</button>
         <button data-move="inbox">Restore</button>
         <button id="tailor-job" type="button" title="Write a CV and cover letter for this job, about 30 seconds and $0.03">{{ icon('spark') }}<span>Tailor CV</span></button>
+        <button id="chat-job" type="button" aria-expanded="false" aria-controls="chat" title="Discuss this job with AI: it knows your CV and the full ad">{{ icon('chat') }}<span>Ask AI</span></button>
         <span class="spacer"></span>
         <span class="row review-nav">
           <span id="job-position" class="muted" aria-live="polite"></span>
@@ -43,6 +44,17 @@
       <div hidden><button id="match-job" type="button" title="Let AI score how well your CV fits this job, about 30 seconds">{{ icon('gauge') }}<span>Assess compatibility</span></button></div>
       <div class="review-toast"><span role="status" id="job-notice"></span><button id="undo-move" class="ghost" hidden>Undo</button></div>
     </div>
+    <section id="chat" aria-label="Chat about this job" hidden>
+      <header class="chat-head"><div><b>Ask AI</b><span id="chat-about"></span></div>
+        <button id="chat-clear" class="ghost" type="button" title="Delete this conversation" hidden>Clear</button>
+        <button id="chat-close" class="ghost" type="button" aria-label="Close chat">{{ icon('close') }}</button></header>
+      <div id="chat-log" role="log" aria-label="Conversation" tabindex="0"></div>
+      <form id="chat-form">
+        <textarea id="chat-text" rows="1" maxlength="{{ chat_max }}" aria-label="Your question" placeholder="Ask about this job"></textarea>
+        <div class="chat-tools"><select id="chat-model" aria-label="AI model">{% for m in chat_models %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</select>
+          <span class="spacer"></span><button id="chat-send" class="primary" type="submit">Send</button></div>
+      </form>
+    </section>
   </div>
   {% set skill_names = {'eks':'EKS','kubernetes':'Kubernetes','terraform':'Terraform','terragrunt':'Terragrunt','aws':'AWS','argocd':'GitOps','security':'Security'} %}
   {% for j in entries %}

@@ -5,14 +5,16 @@ their text is kept. Each application keeps its own copy of the CV facts, so its 
 """
 import datetime as dt
 import json
+import logging
 import re
 import secrets
 
 from flask import Blueprint, Response, abort, request
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
-import config
+import chat
 import compat
+import config
 import cv_pdf
 import cv_tailor
 import cv_text
@@ -20,9 +22,12 @@ import inbox
 
 CV, LETTER, INDEX = 'applications/cv.json', 'applications/letter.json', 'applications/index.json'
 MATCHES = 'applications/matches.json'  # {job id: compatibility result}, newest last
+LOG = logging.getLogger(__name__)
 ID = re.compile(r'[0-9a-f]{16}')
+CHATS = 'applications/chats.json'  # {job id: {'messages': [...]}}, last used at the end
 KEEP = 200
 KEEP_MATCHES = 200
+KEEP_CHATS = 100
 
 
 class Changed(Exception):
@@ -233,6 +238,68 @@ def create(bucket_of, login_required, api_key):
             raise Changed
         return reply(run)
 
+    def keep_chat(job_id, change):
+        """Apply change(messages) to one job's chat. An empty chat is removed."""
+        for _ in range(4):
+            chats, generation = load(bucket_of(), CHATS)
+            messages = change(chats.pop(job_id, {}).get('messages', []))[-chat.KEEP_MESSAGES:]
+            if messages:
+                chats[job_id] = {'messages': messages}
+            try:
+                return save(bucket_of(), CHATS, dict(list(chats.items())[-KEEP_CHATS:]), generation)
+            except Changed:  # a chat about another job was saved at the same time
+                continue
+        raise Changed
+
+    @bp.get('/chat/<job_id>')
+    @login_required
+    def show_chat(job_id):
+        return {'messages': load(bucket_of(), CHATS)[0].get(job_id, {}).get('messages', [])}
+
+    @bp.post('/chat/<job_id>/clear')
+    @login_required
+    def clear_chat(job_id):
+        def run():
+            keep_chat(job_id, lambda messages: [])
+            return {'ok': True}
+        return reply(run)
+
+    @bp.post('/chat/<job_id>')
+    @login_required
+    def ask_chat(job_id):
+        """Answer one question about a job, as a stream of events: {text}, then {done} or {error}."""
+        def run():
+            question, name = request.form.get('text', '').strip(), request.form.get('model')
+            if not question or len(question) > chat.MAX_QUESTION or name not in [m['id'] for m in chat.MODELS]:
+                abort(400)
+            cv, job = load(bucket_of(), CV)[0], inbox.find(bucket_of(), job_id)
+            if not cv:
+                raise cv_tailor.TailorError('Upload your CV first.')
+            if not job:
+                raise cv_tailor.TailorError('That job is no longer in the inbox. Reload the page.')
+            history = load(bucket_of(), CHATS)[0].get(job_id, {}).get('messages', [])
+            model = cv_tailor.Model(key(), name)
+
+            def events():
+                def event(**data):
+                    return f'data: {json.dumps(data, ensure_ascii=False)}\n\n'
+                yield ': started\n\n'
+                answer = []
+                try:
+                    for piece in chat.ask(model, cv, job, history, question):
+                        answer.append(piece)
+                        yield event(text=piece)
+                    done = {'role': 'assistant', 'text': ''.join(answer).strip(), 'model': name, 'cost': round(model.spent, 5)}
+                    keep_chat(job_id, lambda messages: messages + [{'role': 'user', 'text': question}, done])
+                    yield event(done=done)
+                except cv_tailor.TailorError as exc:
+                    yield event(error=str(exc))
+                except Exception:  # the page is already receiving the answer, so an error page can't be sent any more
+                    LOG.exception('Chat failed')
+                    yield event(error='Something went wrong. Try again.')
+            return Response(events(), mimetype='text/event-stream', headers={'X-Accel-Buffering': 'no'})
+        return reply(run)
+
     @bp.post('/cv')
     @login_required
     def put_cv():
@@ -263,8 +330,8 @@ def create(bucket_of, login_required, api_key):
         if what == 'all':
             for item in load(bucket_of(), INDEX)[0].get('items', []):
                 remove(bucket_of(), path(item['id']))
-        # Compatibility results quote the CV.
-        names = {'cv': [CV, MATCHES], 'letter': [LETTER], 'all': [CV, LETTER, INDEX, MATCHES]}.get(what)
+        # Compatibility results and chats quote the CV.
+        names = {'cv': [CV, MATCHES, CHATS], 'letter': [LETTER], 'all': [CV, LETTER, INDEX, MATCHES, CHATS]}.get(what)
         if not names:
             abort(400)
         for name in names:

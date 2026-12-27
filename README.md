@@ -53,6 +53,8 @@ Use **Save**, **Mark applied**, **Irrelevant** and **Restore** to move a job. **
 
 **Assess compatibility** on a job lets AI score how well your CV fits that ad: low, medium, high or ideal applicant, with a score out of 100, a verdict, and each requirement marked met, partly met or missing. Code checks that every quoted requirement is in the ad and every cited fact is in your CV. It only runs when you press it. Choose the model in Settings; the score is an estimate, not what an employer sees.
 
+**Ask AI** opens a chat beside the ad. It knows your CV and that job's full ad, and nothing about your other jobs. Pick Mistral 5 Flash, GPT-6 Luna or Sonnet 5.6 for each question; every answer shows its model and cost. Each job keeps its own conversation (the last 100 jobs, up to 40 messages each) on all your devices until you clear it or delete your CV.
+
 **CV & applications** holds your CV and, if you like, a cover letter template (PDF, Word or text). Template text stays word for word; only instructions in square brackets, such as `[Two sentences on why this role interests me]`, are filled in for each job and checked. A letter without brackets is used as an example of your tone. Then press **Tailor CV** on any job in the inbox. About 30 seconds later the same job offers a tailored CV, a cover letter, or both as one PDF. You can also paste an ad you found elsewhere. What makes the result trustworthy:
 
 - **Facts only come from your CV.** It is split into numbered facts, each compared word for word with your file. Employers, job titles, dates, skills, education and certificates are copied by code; the AI may only choose, order and reword your bullets, summary and projects.
@@ -62,7 +64,7 @@ Use **Save**, **Mark applied**, **Irrelevant** and **Restore** to move a job. **
 
 Email, phone and links are never sent to the AI, and requests only go to providers that don't store or train on them. Existing installations must apply the [Terraform permissions](infra/iam.tf) for `applications/` and the OpenRouter key before deploying. The worker stores each ad's full text with the job. If a board only gives a teaser (Reed does this for some ads), the page asks you to paste the ad.
 
-Each feature shows up in OpenRouter as its own app, so you can see what it costs: `job-digest-job-review`, `job-digest-compatibility`, `job-digest-cv-import`, `job-digest-cv-tailor`, `job-digest-cover-letter`, `job-digest-fact-check` and `job-digest-fact-check-repair`.
+Each feature shows up in OpenRouter as its own app, so you can see what it costs: `job-digest-job-review`, `job-digest-compatibility`, `job-digest-ad-chat`, `job-digest-cv-import`, `job-digest-cv-tailor`, `job-digest-cover-letter`, `job-digest-fact-check` and `job-digest-fact-check-repair`.
 
 **Runs** shows the next run, both account balances from worker snapshots refreshed on daily triggers and searches while active (OpenRouter also shows what your key spent today and this month, including other projects that share it), and the last run's numbers (ads scanned, passed, dropped, emailed) with a chart of which rule dropped how many. **Settings** holds every lever, with a searchable country picker, per-country board toggles, and a save bar that appears only when something changed. **Run now** and **Pause** are always at the top. Everything below applies from the next run:
 
@@ -87,6 +89,7 @@ There are **no spend caps**: a run spends what it needs, limited only by each ac
 | Apify scraping | about $0.0006 per ad scraped (≈ $0.60 for 1,000 ads) |
 | AI review | about $0.0004 per ad reviewed with the default model (≈ 3 cents for 60 ads); larger models cost 10–20× more |
 | Compatibility score | about $0.002 per job with the default model, about 30 seconds |
+| Ask AI | under $0.001 per question with Mistral or Luna; with Sonnet about $0.02 for the first and under $0.01 for each one after |
 | Tailored CV and letter | about $0.03–0.04 per job with the default writing model |
 | Google Cloud | Cloud Run, Scheduler, Storage, Secret Manager, Cloud Build: cents per month, mostly within free tiers |
 

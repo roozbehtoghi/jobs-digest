@@ -29,6 +29,7 @@ from google.cloud import storage
 import ad_text
 import applications
 import archive
+import chat
 import config
 import inbox
 
@@ -324,7 +325,7 @@ def index():
                            digest=digest, entries=entries, position=review.get('position', ''), numbers=config.NUMBERS, countries=config.COUNTRIES, boards=config.BOARDS,
                            board_names=config.BOARD_NAMES, skill_text=config.skill_lines(cfg['skill_points']),
                            efforts=config.EFFORTS, models=sorted(openrouter_models()), price=model_price(cfg['ai_model']), cv_price=model_price(cfg['cv_model']),
-                           match_price=model_price(cfg['match_model']),
+                           match_price=model_price(cfg['match_model']), chat_models=chat.MODELS, chat_max=chat.MAX_QUESTION,
                            default_email=os.environ.get('EMAIL_TO', ''), csrf=session['csrf'], user=g.get('email'))
 
 
