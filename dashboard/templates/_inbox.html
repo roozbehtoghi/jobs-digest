@@ -30,7 +30,6 @@
         <button data-move="passed" title="Irrelevant: never show this job again (X)">Irrelevant</button>
         <button data-move="inbox">Restore</button>
         <button id="tailor-job" type="button" title="Write a CV and cover letter for this job, about 30 seconds and $0.03">{{ icon('spark') }}<span>Tailor CV</span></button>
-        <button id="chat-job" type="button" aria-expanded="false" aria-controls="chat" title="Discuss this job with AI: it knows your CV and the full ad">{{ icon('chat') }}<span>Ask AI</span></button>
         <span class="spacer"></span>
         <span class="row review-nav">
           <span id="job-position" class="muted" aria-live="polite"></span>
@@ -42,6 +41,7 @@
       <div id="tailor-bar" role="status" hidden></div>
       <div id="job-content" aria-live="polite"></div>
       <div hidden><button id="match-job" type="button" title="Let AI score how well your CV fits this job, about 30 seconds">{{ icon('gauge') }}<span>Assess compatibility</span></button></div>
+      <button id="chat-job" type="button" aria-expanded="false" aria-controls="chat" title="Discuss this job with AI: it knows your CV and the full ad">{{ icon('chat') }}<span>Ask AI</span></button>
       <div class="review-toast"><span role="status" id="job-notice"></span><button id="undo-move" class="ghost" hidden>Undo</button></div>
     </div>
     <section id="chat" aria-label="Chat about this job" hidden>
