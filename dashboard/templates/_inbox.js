@@ -24,6 +24,7 @@
       $('#job-next').disabled = !row || i === visible.length - 1;
       rows.forEach(el => el.setAttribute('aria-current', el === row ? 'true' : 'false'));
       actions.hidden = !row;
+      actions.append($('#open-ad'));  // out of the old ad before it is replaced
       if (!row) {
         const empty = document.createElement('div');
         empty.className = 'empty';
@@ -42,6 +43,7 @@
       content.replaceChildren(template.content.cloneNode(true));
       content.scrollTop = 0;
       document.dispatchEvent(new CustomEvent('job-shown', {detail: row.dataset.id}));
+      showAd(row);
       const link = $('#open-ad');
       link.hidden = !template.dataset.link;
       link.href = template.dataset.link;
@@ -52,6 +54,50 @@
       } else if (rect.bottom > box.bottom) list.scrollTop += rect.bottom - box.bottom;
       else if (rect.top < box.top) list.scrollTop += rect.top - box.top;
     }
+
+    // The original ad, fetched when a job is opened and kept for the rest of the visit.
+    const ads = new Map(), phone = matchMedia('(max-width:760px)');
+    function loadAd(row) {
+      const id = row.dataset.id;
+      if (!ads.has(id)) {
+        ads.set(id, fetch('/app/ad/' + id, {redirect: 'error'}).then(res => {
+          if (!res.ok) throw new Error();
+          return res.json();
+        }).then(ad => ad.blocks).catch(() => { ads.delete(id); return null; }));
+      }
+      return ads.get(id);
+    }
+    async function showAd(row) {
+      const box = $('.ad-text', content), note = text => {
+        const p = document.createElement('p');
+        p.className = 'muted';
+        p.textContent = text;
+        box.replaceChildren(p);
+      };
+      placeLink();
+      if (row.dataset.ad !== '1') return note('The job board only gave a short teaser. Press Open ad to read it all.');
+      note('Loading the ad…');
+      const blocks = await loadAd(row);
+      if (!box.isConnected) return;
+      if (!blocks || !blocks.length) return note('Could not load the ad text. Press Open ad to read it.');
+      let list = null;
+      box.replaceChildren();
+      for (const block of blocks) {  // text only: an ad can never bring its own HTML into this page
+        const node = document.createElement({heading: 'h4', bullet: 'li'}[block.kind] || 'p');
+        node.textContent = block.text;
+        if (block.kind !== 'bullet') list = null;
+        else if (!list) box.append(list = document.createElement('ul'));
+        (list || box).append(node);
+      }
+      const next = visible[visible.indexOf(row) + 1];
+      if (next && next.dataset.ad === '1') loadAd(next);
+    }
+    // Open ad sits beside the title, or in the bottom bar on a phone.
+    function placeLink() {
+      const head = $('.job-head', content);
+      (phone.matches || !head ? actions : head).append($('#open-ad'));
+    }
+    phone.addEventListener('change', placeLink);
 
     function filter(preferred) {
       const term = query.value.trim().toLowerCase();

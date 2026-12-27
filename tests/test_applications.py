@@ -368,6 +368,16 @@ class RouteTests(unittest.TestCase):
         with self.c.session_transaction(base_url='https://localhost') as s: s.clear()
         self.assertEqual(self.c.get('/app/jobs.csv', base_url='https://localhost').status_code, 302)
 
+    def test_full_ad_is_served_as_blocks(self):
+        path = '/app/ad/' + inbox.job_id(self.job)
+        got = self.c.get(path, base_url='https://localhost').json['blocks']
+        self.assertEqual(''.join(''.join(b['text'].split()) for b in got).replace('-', '')[:40], ''.join(AD.split()).replace('-', '')[:40])
+        self.assertEqual(self.c.get('/app/ad/nope', base_url='https://localhost').status_code, 404)
+        self.put('digest.json', {'jobs': [dict(self.job, description='Only a teaser...')]})
+        self.assertEqual(self.c.get(path, base_url='https://localhost').json['blocks'], [])
+        with self.c.session_transaction(base_url='https://localhost') as s: s.clear()
+        self.assertEqual(self.c.get(path, base_url='https://localhost').status_code, 302)
+
     def test_forget_deletes_everything(self):
         self.tailor()
         self.post('/letter', text='I like calm, reliable systems and clear writing. ' * 6)
