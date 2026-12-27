@@ -49,7 +49,9 @@ A run goes through four steps, each narrowing the ads down further:
 
 **Inbox** opens on your latest digest. Search by company, title, location or skill, or select **Needs verification** to focus on uncertain arrangements. The detail pane separates board metadata from excerpts and shows questions to check before applying. The inbox displays no ratings. The matching rules and email still use the configured thresholds.
 
-Use **Save**, **Mark applied**, **Irrelevant** and **Restore** to move a job. **Undo** reverses changes made during the current page session. J/K move through jobs, S saves and X marks a job irrelevant. The personal dashboard shares decisions and reading position across signed-in devices. A separate `inbox.json` object retains snapshots of jobs you moved across digest replacements. Jobs you haven't sorted stay in the inbox for 14 days after they were found. The worker reads these decisions so that a job you sorted never comes back, even if it is listed again on another board; **Restore** lifts that. They don't send applications or train the model. Existing installations must apply the [Terraform inbox permission](infra/iam.tf) before deploying the dashboard.
+Use **Save**, **Mark applied**, **Irrelevant** and **Restore** to move a job. **Undo** reverses changes made during the current page session. J/K move through jobs, S saves and X marks a job irrelevant. The personal dashboard shares decisions and reading position across signed-in devices. A separate `inbox.json` object retains snapshots of jobs you moved across digest replacements. Jobs you haven't sorted stay in the inbox for 14 days after they were found. Every delivered job is also archived with its full ad for six months; **Download all jobs (CSV)** below the inbox gives you all of them except those marked irrelevant. The worker reads these decisions so that a job you sorted never comes back, even if it is listed again on another board; **Restore** lifts that. They don't send applications or train the model. Existing installations must apply the [Terraform inbox permission](infra/iam.tf) before deploying the dashboard.
+
+**Assess compatibility** on a job lets AI score how well your CV fits that ad: low, medium, high or ideal applicant, with a score out of 100, a verdict, and each requirement marked met, partly met or missing. Code checks that every quoted requirement is in the ad and every cited fact is in your CV. It only runs when you press it. Choose the model in Settings; the score is an estimate, not what an employer sees.
 
 **CV & applications** holds your CV and, if you like, a cover letter template (PDF, Word or text). Template text stays word for word; only instructions in square brackets, such as `[Two sentences on why this role interests me]`, are filled in for each job and checked. A letter without brackets is used as an example of your tone. Then press **Tailor CV** on any job in the inbox. About 30 seconds later the same job offers a tailored CV, a cover letter, or both as one PDF. You can also paste an ad you found elsewhere. What makes the result trustworthy:
 
@@ -82,6 +84,7 @@ There are **no spend caps**: a run spends what it needs, limited only by each ac
 | --- | --- |
 | Apify scraping | about $0.0006 per ad scraped (≈ $0.60 for 1,000 ads) |
 | AI review | about $0.0004 per ad reviewed with the default model (≈ 3 cents for 60 ads); larger models cost 10–20× more |
+| Compatibility score | about $0.002 per job with the default model, about 30 seconds |
 | Tailored CV and letter | about $0.03–0.04 per job with the default writing model |
 | Google Cloud | Cloud Run, Scheduler, Storage, Secret Manager, Cloud Build: cents per month, mostly within free tiers |
 

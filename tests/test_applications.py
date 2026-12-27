@@ -9,6 +9,7 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from pypdf import PdfReader
 
 from tests import paths  # noqa: F401
+import compat
 import config
 import cv_pdf
 import cv_tailor as t
@@ -56,6 +57,11 @@ WROTE = {'requirements': [{'id': 'a', 'text': 'Terraform', 'quote': 'You know Te
                                                         {'text': 'Write Terraform modules for Datadog.', 'sources': ['r1b2'], 'covers': ['a']}]}],
          'projects': [{'text': 'tokenwatch: a Go operator that watches tokens.', 'sources': ['p1'], 'covers': []}],
          'skills': [{'group': 'x', 'items': ['s2', 's1', 's9']}]}
+MATCH = {'requirements': [{'text': 'Terraform', 'quote': 'You know Terraform', 'must': True, 'match': 'met', 'evidence': ['[r1b2]'], 'note': 'You write modules.'},
+                          {'text': 'Datadog', 'quote': 'use Datadog', 'must': True, 'match': 'met', 'evidence': ['zz9'], 'note': 'You use it daily.'},
+                          {'text': 'Rust', 'quote': 'You must know Rust', 'must': True, 'match': 'missing', 'evidence': [], 'note': 'No Rust.'},
+                          {'text': 'Writing', 'quote': 'clear writing', 'must': False, 'match': 'missing', 'evidence': ['r1b1'], 'note': 'Not shown.'}],
+         'score': 74, 'verdict': 'Good on Terraform.'}
 LETTER = {'contact': 'Nobody Named', 'paragraphs': [[{'text': 'At Acme I operate 50+ EKS clusters.', 'sources': ['r1b1']}],
                                                    [{'text': 'I have 9 years of experience.', 'sources': ['r1b1']}, {'text': 'I would be glad to talk.', 'sources': []}]]}
 
@@ -69,6 +75,7 @@ class Fake:
         self.seen.append(user)
         if schema is t.IMPORT_SCHEMA: return json.loads(json.dumps(RAW))
         if schema is t.CV_SCHEMA: return json.loads(json.dumps(WROTE))
+        if schema is compat.SCHEMA: return json.loads(json.dumps(MATCH))
         if schema is t.LETTER_SCHEMA: return json.loads(json.dumps(LETTER))
         if schema is t.FIX_SCHEMA:
             rows = re.findall(r'^id: (\w+)\nline: (.+)', user, re.M)
@@ -330,6 +337,35 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.post('/new', job=inbox.job_id(self.job), ad=AD).status_code, 200)
         self.assertEqual(self.get('/..%2Fstate').status_code, 404)
 
+    def test_compatibility_is_scored_by_the_ai_and_kept(self):
+        key = inbox.job_id(self.job)
+        self.assertIn('Upload your CV', self.post('/match', job=key).json['error'])
+        self.post('/cv', text=CV)
+        self.assertEqual(self.get('/data').json['matches'], {})  # nothing until it is asked for
+        got = self.post('/match', job=key).json
+        self.assertEqual((got['level'], got['score']), ('high', 74))
+        # A quote the ad doesn't contain is dropped; a match without a real CV fact counts as missing.
+        self.assertEqual([(r['text'], r['match'], r['evidence']) for r in got['requirements']],
+                         [('Terraform', 'met', ['Write Terraform modules.']), ('Datadog', 'missing', []), ('Writing', 'missing', [])])
+        self.assertFalse(self.get('/data').json['matches'][key]['outdated'])
+        saved = json.loads(self.bucket.data['applications/cv.json'][0])
+        self.put('applications/cv.json', dict(saved, at='2027-01-01T00:00:00+00:00'))
+        self.assertTrue(self.get('/data').json['matches'][key]['outdated'])
+        self.assertIn('no longer', self.post('/match', job='nope').json['error'])
+        self.post('/forget', what='cv')
+        self.assertNotIn('applications/matches.json', self.bucket.data)
+
+    def test_score_bands(self):
+        self.assertEqual([compat.level(s) for s in (100, 85, 84, 70, 69, 45, 44, 0)], ['ideal'] * 2 + ['high'] * 2 + ['medium'] * 2 + ['low'] * 2)
+
+    def test_all_jobs_as_csv(self):
+        got = self.c.get('/app/jobs.csv', base_url='https://localhost')
+        self.assertIn('attachment', got.headers['Content-Disposition'])
+        self.assertIn('Senior Platform Engineer', got.text)
+        self.assertIn(AD.strip()[:60], got.text)
+        with self.c.session_transaction(base_url='https://localhost') as s: s.clear()
+        self.assertEqual(self.c.get('/app/jobs.csv', base_url='https://localhost').status_code, 302)
+
     def test_forget_deletes_everything(self):
         self.tailor()
         self.post('/letter', text='I like calm, reliable systems and clear writing. ' * 6)
@@ -359,4 +395,5 @@ class WorkerTests(unittest.TestCase):
 
     def test_cv_model_setting(self):
         self.assertEqual(config.validate({})['cv_model'], 'openai/gpt-6.2-sol')
-        with self.assertRaises(config.ConfigError): config.validate({'cv_model': 'nope'})
+        for name in ('cv_model', 'match_model'):
+            with self.assertRaises(config.ConfigError): config.validate({name: 'nope'})

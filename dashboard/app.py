@@ -21,12 +21,13 @@ from zoneinfo import ZoneInfo
 import google.auth
 import jwt
 import requests
-from flask import Flask, abort, flash, g, redirect, render_template, request, session
+from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.auth.transport.requests import AuthorizedSession
 from google.cloud import storage
 
 import applications
+import archive
 import config
 import inbox
 
@@ -322,7 +323,16 @@ def index():
                            digest=digest, entries=entries, position=review.get('position', ''), numbers=config.NUMBERS, countries=config.COUNTRIES, boards=config.BOARDS,
                            board_names=config.BOARD_NAMES, skill_text=config.skill_lines(cfg['skill_points']),
                            efforts=config.EFFORTS, models=sorted(openrouter_models()), price=model_price(cfg['ai_model']), cv_price=model_price(cfg['cv_model']),
+                           match_price=model_price(cfg['match_model']),
                            default_email=os.environ.get('EMAIL_TO', ''), csrf=session['csrf'], user=g.get('email'))
+
+
+@app.get(APP + '/jobs.csv')
+@login_required
+def jobs_csv():
+    resp = Response(archive.rows(bucket()), mimetype='text/csv')  # streamed: six months of ads can be tens of MB
+    resp.headers.set('Content-Disposition', 'attachment', filename=f'jobs-{dt.date.today()}.csv')
+    return resp
 
 
 @app.post(APP + '/inbox')
@@ -350,8 +360,9 @@ def form_to_config(form):
     cfg['skill_points'] = form.get('skill_points', '')
     for name in ('digest_title', 'email_to', 'ai_model', 'ai_reasoning_effort', 'candidate_profile'):
         cfg[name] = form.get(name, '')
-    if form.get('cv_model'):  # missing when the page was opened before this setting existed
-        cfg['cv_model'] = form['cv_model']
+    for name in ('cv_model', 'match_model'):
+        if form.get(name):  # missing when the page was opened before this setting existed
+            cfg[name] = form[name]
     cfg['candidate_profile'] = cfg['candidate_profile'].replace('\r\n', '\n')
     return cfg
 
@@ -372,7 +383,7 @@ def write_config(cfg, generation):
 def save_settings():
     cfg = form_to_config(request.form)
     models = openrouter_models()
-    for name in ('ai_model', 'cv_model'):
+    for name in ('ai_model', 'cv_model', 'match_model'):
         if models and name in cfg and cfg[name].strip() not in models:
             flash(f"Not saved: OpenRouter has no model '{cfg[name]}' that supports structured output.", 'error')
             return redirect(APP + '#ai')

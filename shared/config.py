@@ -113,6 +113,7 @@ DEFAULTS = {
     'ai_model': 'mistralai/mistral-5-flash',
     'ai_reasoning_effort': 'low',
     'cv_model': 'openai/gpt-6.2-sol',  # writes tailored CVs and cover letters in the dashboard
+    'match_model': 'mistralai/mistral-5-flash',  # scores how well the CV fits an ad, when asked in the dashboard
     'ai_min_fit': 5,
     'alert_apify_remaining_usd': 1.00,
     'alert_openrouter_remaining_usd': 2.00,
@@ -250,7 +251,7 @@ def validate(raw):
     if not 1 <= len(title) <= 60:
         raise ConfigError('digest title must be 1-60 characters')
     cfg['digest_title'] = title
-    for name in ('ai_model', 'cv_model'):
+    for name in ('ai_model', 'cv_model', 'match_model'):
         cfg[name] = str(cfg[name]).strip()
         if not re.fullmatch(r'~?[a-z0-9._-]+/[A-Za-z0-9._:-]+', cfg[name]):
             raise ConfigError(f'{name} must look like provider/model')
@@ -289,6 +290,17 @@ def save(bucket, cfg, generation):
 # Used by both the email and dashboard, including digests saved before this release.
 TIERS = {'strong': 'Excellent matches', 'good': 'Good matches',
          'verify': 'Needs verification', 'unchecked': 'Unreviewed'}
+
+
+ADS = 'applications/ads/'  # every delivered job with its full ad, one file per month: applications/ads/2026-12.json
+KEEP_ADS_DAYS = 183
+
+
+def ads_months(today):
+    """Names of the month files that can hold a job found in the last six months."""
+    first = today - dt.timedelta(days=KEEP_ADS_DAYS)
+    count = (today.year - first.year) * 12 + today.month - first.month + 1
+    return [f'{y}-{m + 1:02}' for y, m in (divmod(first.year * 12 + first.month - 1 + i, 12) for i in range(count))]
 
 
 def tier(job):

@@ -563,6 +563,27 @@ def unsorted_jobs(bucket, digest):
     return out
 
 
+def archive_ads(bucket, digest):
+    """Keep every delivered job with its full ad for six months, one file per month it was found in, long after it left the inbox.
+    Runs over the carried-over jobs too, so a failed write is made up for by the next run."""
+    months = {}
+    for job in digest['jobs'] + digest['earlier']:
+        months.setdefault(job['found'][:7], {})[job['url']] = job
+    for month, jobs in months.items():
+        blob = bucket.blob(f'{config.ADS}{month}.json')
+        try:
+            blob.reload()
+            generation, saved = blob.generation, json.loads(blob.download_as_text(if_generation_match=blob.generation))
+        except NotFound:
+            generation, saved = 0, {}
+        if jobs.keys() - saved.keys():
+            blob.upload_from_string(json.dumps(dict(jobs, **saved), ensure_ascii=False), content_type='application/json', if_generation_match=generation)
+    keep = set(config.ads_months(TODAY))
+    for blob in bucket.list_blobs(prefix=config.ADS):
+        if blob.name[len(config.ADS):-len('.json')] not in keep:
+            blob.delete()
+
+
 def deliver(bucket, state, save, password):
     pending = state['outbox']
     d = pending['digest']
@@ -577,6 +598,10 @@ def deliver(bucket, state, save, password):
         save()  # A retry after this checkpoint only has to publish the dashboard.
     d['earlier'] = unsorted_jobs(bucket, d)
     bucket.blob('digest.json').upload_from_string(json.dumps(d), content_type='application/json')
+    try:
+        archive_ads(bucket, d)
+    except Exception:
+        LOG.exception('Could not archive the ads. The next run tries again.')
     state['status'] = 'partial' if pending['partial'] else 'successful'
     state.pop('outbox')
     save()
