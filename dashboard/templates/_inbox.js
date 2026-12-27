@@ -1,7 +1,7 @@
   // Review actions share the existing authenticated session and CSRF protection.
   (function () {
     const panel = $('#tab-leads'), rows = $$('.job-row'), folders = $$('[data-folder]');
-    const query = $('#job-query'), verify = $('#verify-only'), undo = $('#undo-move');
+    const query = $('#job-query'), undo = $('#undo-move');
     const actions = $('#job-actions'), content = $('#job-content'), notice = $('#job-notice');
     const history = [];
     const start = new Set(rows.filter(row => row.dataset.status === 'inbox'));
@@ -27,10 +27,10 @@
       if (!row) {
         const empty = document.createElement('div');
         empty.className = 'empty';
-        if (folder === 'inbox' && !query.value && !verify.checked && start.size) {
+        if (folder === 'inbox' && !query.value && start.size) {
           empty.classList.add('finished');
           empty.textContent = 'All caught up! Your next digest will appear here.';
-        } else empty.textContent = query.value || verify.checked ? 'No matching jobs. Clear your search or filters.'
+        } else empty.textContent = query.value ? 'No matching jobs. Clear your search.'
           : folder === 'inbox' ? 'Nothing left to review. New jobs will appear after the next search.'
           : 'No jobs in this folder yet.';
         content.replaceChildren(empty);
@@ -55,7 +55,7 @@
 
     function filter(preferred) {
       const term = query.value.trim().toLowerCase();
-      const matches = rows.filter(row => (!verify.checked || row.dataset.verify === '1') && row.dataset.search.includes(term));
+      const matches = rows.filter(row => row.dataset.search.includes(term));
       folders.forEach(button => {
         button.setAttribute('aria-pressed', button.dataset.folder === folder);
         if (button.dataset.folder === folder) $('#folder-heading').textContent = $('span', button).textContent;
@@ -113,7 +113,6 @@
           history.pop();
           folder = target;
           query.value = '';
-          verify.checked = false;
           filter(row);
         } else {
           history.push({row, previous});
@@ -150,7 +149,7 @@
       remember();
     });
     rows.forEach(row => row.onclick = () => { display(row); remember(); });
-    query.oninput = verify.onchange = () => { filter(selected); remember(); };
+    query.oninput = () => { filter(selected); remember(); };
     $('#job-prev').onclick = () => step(-1);
     $('#job-next').onclick = () => step(1);
     $$('[data-move]').forEach(button => button.onclick = () => change(selected, button.dataset.move));

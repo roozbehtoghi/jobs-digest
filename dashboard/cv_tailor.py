@@ -50,7 +50,8 @@ class Model:
     def __init__(self, api_key, name, effort='low'):
         self.api_key, self.name, self.effort, self.spent = api_key, name, effort, 0.0
 
-    def ask(self, system, user, schema, max_tokens=9000):
+    def ask(self, feature, system, user, schema, max_tokens=9000):
+        """feature: names the part of the app that asks, for the usage pages at OpenRouter."""
         body = {
             'model': self.name,
             'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],
@@ -60,6 +61,7 @@ class Model:
             'reasoning': {'effort': self.effort},
             'max_tokens': max_tokens,
             'usage': {'include': True},
+            'metadata': config.openrouter_label('dashboard', feature),
         }
         try:
             r = requests.post(URL, json=body, timeout=(10, 85),
@@ -69,7 +71,7 @@ class Model:
         if r.status_code == 402:
             raise TailorError('OpenRouter credit is used up. Top it up and try again.')
         if not r.ok:
-            LOG.warning('OpenRouter %s for %s: %s', r.status_code, self.name, r.text[:300])
+            LOG.warning('OpenRouter %s for %s (%s): %s', r.status_code, self.name, feature, r.text[:300])
             raise TailorError(f'OpenRouter refused the request ({r.status_code}). Check the model in Settings.')
         try:
             data = r.json()
@@ -129,7 +131,7 @@ def read_cv(model, text, links=()):
 
 def split_cv(model, text, links):
     """One reading, with an id for every fact. Anything that is not word for word in the CV is dropped."""
-    raw = model.ask(IMPORT_PROMPT, mask(text), IMPORT_SCHEMA, 12_000)
+    raw = model.ask('cv-import', IMPORT_PROMPT, mask(text), IMPORT_SCHEMA, 12_000)
     whole, dropped = squash(text), []
 
     def exact(value):
@@ -370,7 +372,7 @@ def _job_text(job):
 def write(model, profile, job, letter=''):
     """First draft, unchecked. Returns {'requirements', 'cv', 'letter'} with every line in state 'new', or 'template' if it is the user's own."""
     base = f"CV facts:\n{_facts_text(profile)}\n\n{_job_text(job)}"
-    raw = model.ask(CV_PROMPT, base, CV_SCHEMA, 12_000)
+    raw = model.ask('cv-writing', CV_PROMPT, base, CV_SCHEMA, 12_000)
     known, ad = facts(profile), squash(job['ad'])
     wanted = []
     for q in raw['requirements'][:14]:
@@ -411,7 +413,7 @@ def write(model, profile, job, letter=''):
         ids = iter(range(1, 1000))
         named = [[(f'slot{next(ids)}' if slot else '', s) for s, slot in para] for para in parts]
         shown = '\n\n'.join(' '.join(f'<{n}>{s}</{n}>' if n else s for n, s in para) for para in named)
-        raw = model.ask(TEMPLATE_PROMPT, f'{base}\n\nWhat the template already says:\n{said}\n\nTemplate:\n{mask(shown)}', SLOTS_SCHEMA, 6000)
+        raw = model.ask('letter-writing', TEMPLATE_PROMPT, f'{base}\n\nWhat the template already says:\n{said}\n\nTemplate:\n{mask(shown)}', SLOTS_SCHEMA, 6000)
         written = {m[0]: r['sentences'] for r in raw['slots'] if (m := re.search(r'slot\d+', r['slot']))}
         if any(n and not any(s['text'].strip() for s in written.get(n, [])) for para in named for n, _ in para):
             raise TailorError('Part of your letter template was not filled in. Try again.')
@@ -420,7 +422,7 @@ def write(model, profile, job, letter=''):
                                                     [line({'text': s, 'sources': []}, state='template')])] for para in named]
     else:
         example = f'\n\nExample letter by this person. Write in this voice:\n{said}' if letter else ''
-        raw = model.ask(LETTER_PROMPT, base + example, LETTER_SCHEMA, 6000)
+        raw = model.ask('letter-writing', LETTER_PROMPT, base + example, LETTER_SCHEMA, 6000)
         paragraphs = [[line(s) for s in para if s['text'].strip()] for para in raw['paragraphs']]
     # An invented id proves nothing, so it goes; the sentence then has to stand on its real sources.
     for l in (l for para in paragraphs for l in para):
@@ -573,7 +575,7 @@ def review(checker, draft, profile, job, letter, only=None):
     if ask:
         body = '\n\n'.join(f"id: {l['id']}\nline: {l['text']}\nevidence:\n" + ('\n'.join(f'- ({kind}) {t}' for kind, t in ev) or '- none') for l, ev in ask)
         intro = f"The person applies for: {job['title']} at {job['company']}\n\n"
-        verdicts = {v['id']: v for v in checker.ask(AUDIT_PROMPT, intro + body, AUDIT_SCHEMA, 12_000)['verdicts']}
+        verdicts = {v['id']: v for v in checker.ask('fact-check', AUDIT_PROMPT, intro + body, AUDIT_SCHEMA, 12_000)['verdicts']}
         for l, _ in ask:
             v = verdicts.get(l['id'])
             if v is None:
@@ -598,7 +600,7 @@ def check(checker, writer, draft, profile, job, letter=''):
         rows = [l for _, l in lines_of(draft) if l['id'] in bad]
         body = '\n\n'.join(f"id: {l['id']}\nline: {l['text']}\nproblem: {bad[l['id']]}\nevidence:\n"
                            + ('\n'.join(f'- {known[s]}' for s in l['sources'] if s in known) or '- none') for l in rows)
-        fixed = {f['id']: ' '.join(f['text'].split()) for f in writer.ask(FIX_PROMPT, body, FIX_SCHEMA, 6000)['lines']}
+        fixed = {f['id']: ' '.join(f['text'].split()) for f in writer.ask('fact-check-repair', FIX_PROMPT, body, FIX_SCHEMA, 6000)['lines']}
         for l in rows:
             l.update(rejected=l['text'], note=bad[l['id']], text=fixed.get(l['id'], ''))
         again = review(checker, draft, profile, job, letter, only={l['id'] for l in rows if l['text']})

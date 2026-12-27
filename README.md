@@ -47,7 +47,7 @@ A run goes through four steps, each narrowing the ads down further:
 
 ## The dashboard
 
-**Inbox** opens on your latest digest. Search by company, title, location or skill, or select **Needs verification** to focus on uncertain arrangements. The detail pane separates board metadata from excerpts and shows questions to check before applying. The inbox displays no ratings. The matching rules and email still use the configured thresholds.
+**Inbox** opens on your latest digest. Search by company, title, location or skill. The detail pane separates board metadata from excerpts and shows questions to check before applying. The inbox displays no ratings. The matching rules and email still use the configured thresholds.
 
 Use **Save**, **Mark applied**, **Irrelevant** and **Restore** to move a job. **Undo** reverses changes made during the current page session. J/K move through jobs, S saves and X marks a job irrelevant. The personal dashboard shares decisions and reading position across signed-in devices. A separate `inbox.json` object retains snapshots of jobs you moved across digest replacements. Jobs you haven't sorted stay in the inbox for 14 days after they were found. Every delivered job is also archived with its full ad for six months; **Download all jobs (CSV)** below the inbox gives you all of them except those marked irrelevant. The worker reads these decisions so that a job you sorted never comes back, even if it is listed again on another board; **Restore** lifts that. They don't send applications or train the model. Existing installations must apply the [Terraform inbox permission](infra/iam.tf) before deploying the dashboard.
 
@@ -61,6 +61,8 @@ Use **Save**, **Mark applied**, **Irrelevant** and **Restore** to move a job. **
 - **You can see the proof.** Select any line to see the CV text and the ad quote behind it, edit it (then it is marked as yours, not as checked), or go back to your own wording. **Match** lists what the ad asks for and where your CV shows no clear evidence.
 
 Email, phone and links are never sent to the AI, and requests only go to providers that don't store or train on them. Existing installations must apply the [Terraform permissions](infra/iam.tf) for `applications/` and the OpenRouter key before deploying. The worker stores each ad's full text with the job. If a board only gives a teaser (Reed does this for some ads), the page asks you to paste the ad.
+
+Every AI call carries a label, so you can see what each part costs in OpenRouter: `job-review` (worker), `compatibility`, `cv-import`, `cv-writing`, `letter-writing`, `fact-check` and `fact-check-repair` (dashboard). Turn on **Save request metadata** in your OpenRouter workspace settings, then use the **Metadata** filter in Logs or Activity. Only calls made after that are labelled there.
 
 **Runs** shows the next run, both account balances from worker snapshots refreshed on daily triggers and searches while active (OpenRouter also shows what your key spent today and this month, including other projects that share it), and the last run's numbers (ads scanned, passed, dropped, emailed) with a chart of which rule dropped how many. **Settings** holds every lever, with a searchable country picker, per-country board toggles, and a save bar that appears only when something changed. **Run now** and **Pause** are always at the top. Everything below applies from the next run:
 

@@ -69,10 +69,11 @@ LETTER = {'contact': 'Nobody Named', 'paragraphs': [[{'text': 'At Acme I operate
 class Fake:
     """Answers by schema; the checker approves everything unless told otherwise."""
     def __init__(self, fixes=None, refuse=()):
-        self.fixes, self.refuse, self.spent, self.name, self.seen = fixes or {}, refuse, 0.01, 'x/y', []
+        self.fixes, self.refuse, self.spent, self.name, self.seen, self.features = fixes or {}, refuse, 0.01, 'x/y', [], []
 
-    def ask(self, system, user, schema, max_tokens=0):
+    def ask(self, feature, system, user, schema, max_tokens=0):
         self.seen.append(user)
+        self.features.append(feature)
         if schema is t.IMPORT_SCHEMA: return json.loads(json.dumps(RAW))
         if schema is t.CV_SCHEMA: return json.loads(json.dumps(WROTE))
         if schema is compat.SCHEMA: return json.loads(json.dumps(MATCH))
@@ -200,8 +201,8 @@ class TemplateTests(unittest.TestCase):
     def draft(self, sentences, text=TEMPLATE):
         p, m = profile(), Fake()
         ask = m.ask
-        m.ask = lambda system, user, schema, *a: ({'contact': '', 'slots': [{'slot': '<slot1>', 'sentences': sentences}]}
-                                                  if schema is t.SLOTS_SCHEMA else ask(system, user, schema, *a))
+        m.ask = lambda feature, system, user, schema, *a: ({'contact': '', 'slots': [{'slot': '<slot1>', 'sentences': sentences}]}
+                                                  if schema is t.SLOTS_SCHEMA else ask(feature, system, user, schema, *a))
         d = t.write(m, p, JOB, text)
         t.check(m, m, d, p, JOB, text)
         return d, m
@@ -310,6 +311,7 @@ class RouteTests(unittest.TestCase):
 
     def test_from_job_ad_to_pdf(self):
         key = self.tailor()
+        self.assertEqual(self.model.features, ['cv-import', 'cv-writing', 'letter-writing', 'fact-check', 'fact-check-repair'])
         item = self.get('/data').json['items'][0]
         self.assertEqual((item['status'], item['job']), ('ready', inbox.job_id(self.job)))
         pdf = self.get(f'/{key}/both.pdf?download')

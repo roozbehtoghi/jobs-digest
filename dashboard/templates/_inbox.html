@@ -18,11 +18,10 @@
     <div class="queue">
       <div class="queue-search">
         <label>{{ icon('search') }}<input type="search" id="job-query" aria-label="Search this folder" placeholder="Search jobs"></label>
-        <label class="verify-only"><input type="checkbox" id="verify-only"> Needs verification</label>
       </div>
       <div id="job-list" role="group" aria-label="Jobs">
         {% for j in entries %}
-        <button class="job-row" data-id="{{ j.id }}" data-ad="{{ '1' if j.has_ad else '0' }}" data-status="{{ j.folder }}" data-verify="{{ '1' if j.verify else '0' }}"
+        <button class="job-row" data-id="{{ j.id }}" data-ad="{{ '1' if j.has_ad else '0' }}" data-status="{{ j.folder }}"
           data-search="{{ [j.title, j.company, j.location, j.board, (j.reasons or [])|join(' '), j.ai.summary or '']|join(' ')|lower }}">
           {{ avatar(j.company) }}
           <span class="job-info">
