@@ -71,7 +71,7 @@ progress::-moz-progress-bar{background:var(--accent)}
 #undo-move{color:var(--accent);padding:3px 9px;font-size:13px}
 
 /* The ad */
-#job-content{--pad:clamp(16px,2vw,28px);padding:0 var(--pad) 60px;overflow-wrap:anywhere;container-type:inline-size}
+#job-content{--pad:clamp(16px,2vw,28px);padding:0 var(--pad) 90px;overflow-wrap:anywhere;container-type:inline-size}
 .job-head{display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:2;background:var(--surface);margin:0 calc(-1*var(--pad));padding:14px var(--pad) 12px;border-bottom:1px solid var(--line)}
 .job-head .avatar{width:42px;height:42px;font-size:18px}
 .job-title{flex:1;min-width:0}
@@ -137,11 +137,10 @@ progress::-moz-progress-bar{background:var(--accent)}
   .job-row{flex:none;width:min(80%,300px);padding:9px 12px;margin-top:0;scroll-snap-align:center;background:var(--surface);border-color:var(--line)}
   .job-row :is(.avatar,.job-place){display:none}
   .job-row strong{-webkit-line-clamp:1}
-  #job-content{padding:0 16px 24px}
+  #job-content{padding:0 16px 80px}
   .job-head{position:static;border:0;padding-bottom:0}
   /* Within reach of the thumb */
   #job-actions{order:3;min-height:0;border:0;border-top:1px solid var(--line);flex-wrap:wrap;justify-content:center;gap:6px;padding:8px}
   #job-actions :is(.spacer,.review-nav){display:none}
   #job-actions>button,#open-ad{flex:auto;justify-content:center;padding:8px}
-  .review-toast{bottom:104px}
 }
