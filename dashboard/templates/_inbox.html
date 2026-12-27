@@ -2,22 +2,12 @@
   <span class="avatar" aria-hidden="true">{{ (company or '?')[:1]|upper }}</span>
 {% endmacro %}
 <section id="tab-leads" role="region" aria-label="Job inbox" data-position="{{ position }}">
-  <div class="row review-heading">
-    <div><h1 id="folder-heading">Inbox</h1>
-      <span class="hint">{% if digest.at %}Latest digest <span data-when="{{ digest.at }}">{{ digest.at[:10] }}</span> · Unsorted jobs stay for 14 days, their ads for 6 months{% else %}Your first digest will appear here{% endif %}</span>
-    </div>
-    <span class="spacer"></span>
-    <div id="review-progress" hidden><span></span><progress aria-label="Reviewed this session"></progress></div>
-    <div class="row review-nav">
-      <span id="job-position" class="muted" aria-live="polite"></span>
-      <button id="job-prev" aria-label="Previous job" title="Previous job (K)">←</button>
-      <button id="job-next" aria-label="Next job" title="Next job (J)">→</button>
-    </div>
-  </div>
+  <h1 id="folder-heading" class="sr">Inbox</h1>
   <div class="review-grid">
     <div class="queue">
       <div class="queue-search">
         <label>{{ icon('search') }}<input type="search" id="job-query" aria-label="Search this folder" placeholder="Search jobs"></label>
+        <div id="review-progress" hidden><span class="sr"></span><progress aria-label="Reviewed this session"></progress></div>
       </div>
       <div id="job-list" role="group" aria-label="Jobs">
         {% for j in entries %}
@@ -25,73 +15,65 @@
           data-search="{{ [j.title, j.company, j.location, j.board, (j.reasons or [])|join(' '), j.ai.summary or '']|join(' ')|lower }}">
           {{ avatar(j.company) }}
           <span class="job-info">
-          <span class="company-line"><span>{{ j.company }}</span>{% if j.latest %}<small class="fresh" title="From the latest digest">New</small>{% endif %}<span class="job-date" data-when="{{ j.date or '' }}">{{ j.date or '' }}</span></span>
-          <strong>{{ j.title }}</strong>
-          <span class="job-line">{% if j.verify %}<span class="check-dot" title="Needs verification"></span>{% endif %}{{ j.arrangement }}{% if j.location and j.location != j.arrangement %} · {{ j.location }}{% endif %}</span>
+            <span class="job-top"><strong title="{{ j.title }}">{{ j.title }}</strong>{% if j.latest %}<small class="fresh" title="From the latest digest">New</small>{% endif %}</span>
+            <span class="job-sub"><span class="job-line">{% if j.verify %}<span class="check-dot" title="Check the remote or location details"></span>{% endif %}<span class="company">{{ j.company }}</span> · {{ j.arrangement }}{% if j.location and j.location != j.arrangement %} · {{ j.location }}{% endif %}</span><span class="job-date" data-when="{{ j.date or '' }}">{{ j.date or '' }}</span></span>
           </span>
         </button>
         {% endfor %}
       </div>
     </div>
     <div class="reader">
-      <div id="job-content" aria-live="polite"></div>
-      <div hidden><button id="match-job" type="button" title="Let AI score how well your CV fits this job, about 30 seconds">{{ icon('gauge') }}<span>Assess compatibility</span></button></div>
-      <div id="tailor-bar" role="status" hidden></div>
       <div id="job-actions" class="row" hidden>
         <button data-move="saved" title="Save (S)">{{ icon('saved') }}Save</button>
         <button data-move="applied">{{ icon('applied') }}Mark applied</button>
         <button data-move="passed" title="Irrelevant: never show this job again (X)">Irrelevant</button>
         <button data-move="inbox">Restore</button>
         <button id="tailor-job" type="button" title="Write a CV and cover letter for this job, about 30 seconds and $0.03">{{ icon('spark') }}<span>Tailor CV</span></button>
+        <span class="spacer"></span>
+        <span class="row review-nav">
+          <span id="job-position" class="muted" aria-live="polite"></span>
+          <button id="job-prev" class="ghost" aria-label="Previous job" title="Previous job (K)">←</button>
+          <button id="job-next" class="ghost" aria-label="Next job" title="Next job (J)">→</button>
+        </span>
         <a id="open-ad" class="btn" target="_blank" rel="noopener noreferrer">Open ad {{ icon('external') }}</a>
       </div>
+      <div id="tailor-bar" role="status" hidden></div>
+      <div id="job-content" aria-live="polite"></div>
+      <div hidden><button id="match-job" type="button" title="Let AI score how well your CV fits this job, about 30 seconds">{{ icon('gauge') }}<span>Assess compatibility</span></button></div>
+      <div class="review-toast"><span role="status" id="job-notice"></span><button id="undo-move" class="ghost" hidden>Undo</button></div>
     </div>
-  </div>
-  <div class="row review-foot">
-    <span role="status" id="job-notice"></span>
-    <button id="undo-move" class="ghost" hidden>Undo</button>
-    <span class="spacer"></span>
-    <a href="/app/jobs.csv" class="hint" title="Every relevant job of the last 6 months with its full ad, for your own analysis">Download all jobs (CSV)</a>
-    <span class="keys">J / K · Move &nbsp;&nbsp; S · Save &nbsp;&nbsp; X · Irrelevant</span>
   </div>
   {% set skill_names = {'eks':'EKS','kubernetes':'Kubernetes','terraform':'Terraform','terragrunt':'Terragrunt','aws':'AWS','argocd':'GitOps','security':'Security'} %}
   {% for j in entries %}
   <template id="job-{{ j.id }}" data-link="{{ j.url }}">
     <article>
-      <div class="reader-company">{{ avatar(j.company) }}{{ j.company }}
-        <span class="pill {{ 'off' if j.verify else 'on' }}">{{ j.arrangement }}</span>
-      </div>
-      <div class="job-title"><h2>{{ j.title }}</h2></div>
-      <div class="muted job-meta">{{ j.location or 'Location unspecified' }}{% if j.board %} · {{ j.board.split(':')[-1]|capitalize }}{% endif %}{% if j.date %} · Posted {{ j.date }}{% endif %}</div>
+      <header class="job-head">{{ avatar(j.company) }}
+        <div class="job-title"><h2>{{ j.title }}</h2>
+          <div class="job-meta"><b>{{ j.company }}</b> · {{ j.location or 'Location unspecified' }}{% if j.board %} · {{ j.board.split(':')[-1]|capitalize }}{% endif %}{% if j.date %} · Posted {{ j.date }}{% endif %}</div>
+        </div>
+      </header>
       {% set pay = j.salary or j.ai.salary %}
-      {% if pay and pay|lower not in ['not stated', 'not specified', 'unknown'] %}<div class="job-pay">{{ pay }}</div>{% endif %}
-      {% if j.reasons %}<div class="job-skills">{% for term in j.reasons %}<span class="chip">{{ skill_names.get(term, term) }}</span>{% endfor %}</div>{% endif %}
-      {% if j.ai.summary %}<p>{{ j.ai.summary }}</p>{% endif %}
-      {% if j.ai.why %}<h3>{{ icon('spark') }} Why it matched</h3><p>{{ j.ai.why }}</p>{% endif %}
-      <div class="evidence {{ 'needs-check' if j.verify }}">
+      <div class="job-skills"><span class="pill {{ 'off' if j.verify else 'on' }}">{{ j.arrangement }}</span>
+        {% if pay and pay|lower not in ['not stated', 'not specified', 'unknown'] %}<span class="pill job-pay">{{ pay }}</span>{% endif %}
+        {% for term in j.reasons or [] %}<span class="chip">{{ skill_names.get(term, term) }}</span>{% endfor %}</div>
+      <div class="job-body">
+      <div class="job-main">
+        {% if j.ai.summary %}<p>{{ j.ai.summary }}</p>{% endif %}
+        {% if j.ai.why %}<h3>{{ icon('spark') }} Why it matched</h3><p>{{ j.ai.why }}</p>{% endif %}
+        {% set checks = ((j.flags or []) + (j.ai.concerns or []))|unique|list %}
+        {% if checks %}<h3>Before applying</h3><ul>{% for point in checks %}<li>{{ point }}</li>{% endfor %}</ul>{% endif %}
+        {% if not j.url %}<p class="muted">No valid link was provided for this listing.</p>{% endif %}
+      </div>
+      <aside class="evidence {{ 'needs-check' if j.verify }}">
         <strong>{{ 'Needs verification' if j.verify else 'Evidence from the listing' }}</strong>
         {% for field in j.evidence %}
         <div class="fact"><b>{{ field.label }}</b>
           <div>{% if field.quote %}{% if field.board %}<span class="source-tag">Board metadata</span> {% endif %}“{{ field.quote }}”{% else %}No excerpt available{% endif %}</div>
         </div>
         {% endfor %}
+      </aside>
       </div>
-      {% set checks = ((j.flags or []) + (j.ai.concerns or []))|unique|list %}
-      {% if checks %}<h3>Before applying</h3><ul>{% for point in checks %}<li>{{ point }}</li>{% endfor %}</ul>{% endif %}
-      {% if not j.url %}<p class="muted">No valid link was provided for this listing.</p>{% endif %}
     </article>
   </template>
   {% endfor %}
-  {% if digest.dropped %}
-  <div class="card"><details><summary>Excluded by AI ({{ digest.dropped|length }})</summary>
-    {% for d in digest.dropped %}
-    <div class="drop"><div>
-      {% if d.url|safe_url %}<a href="{{ d.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ d.title }}</a>{% else %}{{ d.title }}{% endif %}
-      <span class="muted"> · {{ d.company }} · {{ d.country }}</span>
-      <div class="hint">{{ 'Below the configured matching threshold' if (d.reason or '').startswith('low fit') else d.reason }}</div>
-      {% if d.evidence %}<details><summary>Evidence</summary>{% for field,quote in d.evidence.items() %}<div class="hint">{{ field|title }} — “{{ quote }}”</div>{% endfor %}</details>{% endif %}
-    </div></div>
-    {% endfor %}
-  </details></div>
-  {% endif %}
 </section>

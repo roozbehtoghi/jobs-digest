@@ -127,7 +127,24 @@
         {% for n in digest.notes or [] %}<p class="hint" style="margin:6px 0">{{ n }}</p>{% endfor %}
       </details>
       {% endif %}
+  {% if digest.dropped %}
+    <details style="margin-top:12px"><summary>Excluded by AI ({{ digest.dropped|length }})</summary>
+      {% for d in digest.dropped %}
+      <div class="drop"><div>
+        {% if d.url|safe_url %}<a href="{{ d.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ d.title }}</a>{% else %}{{ d.title }}{% endif %}
+        <span class="muted"> · {{ d.company }} · {{ d.country }}</span>
+        <div class="hint">{{ 'Below the configured matching threshold' if (d.reason or '').startswith('low fit') else d.reason }}</div>
+        {% if d.evidence %}<details><summary>Evidence</summary>{% for field,quote in d.evidence.items() %}<div class="hint">{{ field|title }} — “{{ quote }}”</div>{% endfor %}</details>{% endif %}
+      </div></div>
+      {% endfor %}
+    </details>
+    {% endif %}
     {% else %}<p class="muted">No run yet. Press Run now, or wait for the next scheduled run.</p>{% endif %}
+  </div>
+
+  <div class="card"><div class="card-head"><h2>Your data</h2></div>
+    <p class="hint">Unsorted jobs stay in the inbox for 14 days. Every relevant job is kept with its full ad for 6 months.</p>
+    <a class="btn" href="/app/jobs.csv">Download all jobs (CSV)</a>
   </div>
 </section>
 
