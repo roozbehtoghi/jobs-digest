@@ -62,7 +62,7 @@ Use **Save**, **Mark applied**, **Irrelevant** and **Restore** to move a job. **
 
 Email, phone and links are never sent to the AI, and requests only go to providers that don't store or train on them. Existing installations must apply the [Terraform permissions](infra/iam.tf) for `applications/` and the OpenRouter key before deploying. The worker stores each ad's full text with the job. If a board only gives a teaser (Reed does this for some ads), the page asks you to paste the ad.
 
-Every AI call carries a label, so you can see what each part costs in OpenRouter: `job-review` (worker), `compatibility`, `cv-import`, `cv-writing`, `letter-writing`, `fact-check` and `fact-check-repair` (dashboard). Turn on **Save request metadata** in your OpenRouter workspace settings, then use the **Metadata** filter in Logs or Activity. Only calls made after that are labelled there.
+Each feature shows up in OpenRouter as its own app, so you can see what it costs: `job-digest-job-review`, `job-digest-compatibility`, `job-digest-cv-import`, `job-digest-cv-tailor`, `job-digest-cover-letter`, `job-digest-fact-check` and `job-digest-fact-check-repair`.
 
 **Runs** shows the next run, both account balances from worker snapshots refreshed on daily triggers and searches while active (OpenRouter also shows what your key spent today and this month, including other projects that share it), and the last run's numbers (ads scanned, passed, dropped, emailed) with a chart of which rule dropped how many. **Settings** holds every lever, with a searchable country picker, per-country board toggles, and a save bar that appears only when something changed. **Run now** and **Pause** are always at the top. Everything below applies from the next run:
 

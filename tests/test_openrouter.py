@@ -12,10 +12,10 @@ import cv_tailor
 
 @patch.dict(os.environ, {'DASHBOARD_URL': 'https://jobs.example.org/app?private=1#inbox'})
 class AttributionTests(unittest.TestCase):
-    def assert_app(self, call, authenticated=True):
+    def assert_app(self, call, authenticated=True, feature=''):
         headers = call.kwargs['headers']
-        self.assertEqual(headers['HTTP-Referer'], 'https://jobs.example.org')
-        self.assertEqual(headers['X-OpenRouter-Title'], 'job-digest')
+        self.assertEqual(headers['HTTP-Referer'], f'https://job-digest-{feature}.jobs.example.org' if feature else 'https://jobs.example.org')
+        self.assertEqual(headers['X-OpenRouter-Title'], f'job-digest-{feature}' if feature else 'job-digest')
         self.assertEqual(headers['X-OpenRouter-App-Visibility'], 'hidden')
         if authenticated:
             self.assertEqual(headers['Authorization'], 'Bearer test-key')
@@ -27,20 +27,10 @@ class AttributionTests(unittest.TestCase):
         ok.json.return_value = {'choices': [{'message': {'content': '{}'}}]}
         with patch('requests.post', side_effect=[MagicMock(status_code=429), ok, ok]) as post, patch('time.sleep'):
             ai.Reviewer('test-key', 'a/b', '')._post({})
-            cv_tailor.Model('test-key', 'a/b').ask('cv-writing', 'system', 'text', {})
+            cv_tailor.Model('test-key', 'a/b').ask('cv-tailor', 'system', 'text', {})
         self.assertEqual(post.call_count, 3)
-        for call in post.call_args_list:
-            self.assert_app(call)
-
-    def test_calls_say_which_feature_they_are_for(self):
-        ok = MagicMock(status_code=200)
-        ok.json.return_value = {'choices': [{'message': {'content': '{}'}}]}
-        with patch('requests.post', return_value=ok) as post:
-            cv_tailor.Model('test-key', 'a/b').ask('compatibility', 'system', 'text', {})
-            with patch.object(ai, 'parse', side_effect=ValueError), self.assertRaises(ValueError):
-                ai.Reviewer('test-key', 'a/b', '').review(dict(title='x', company='y', location='', date=''), 'text', 'DE')
-        self.assertEqual([c.kwargs['json']['metadata'] for c in post.call_args_list],
-                         [{'component': 'dashboard', 'feature': 'compatibility'}, {'component': 'worker', 'feature': 'job-review'}])
+        for call, feature in zip(post.call_args_list, ['job-review', 'job-review', 'cv-tailor']):
+            self.assert_app(call, feature=feature)
 
     def test_model_discovery_and_account_lookups(self):
         with patch('requests.get') as get, patch.object(app, '_models', {'items': {}, 'at': 0}):
@@ -56,4 +46,5 @@ class AttributionTests(unittest.TestCase):
     def test_no_dashboard_or_embedded_credentials(self):
         for url in ('', 'https://user:password@jobs.example.org/app', 'https://['):
             with patch.dict(os.environ, {'DASHBOARD_URL': url}):
-                self.assertEqual(config.openrouter_headers()['HTTP-Referer'], 'http://localhost/job-digest')
+                self.assertEqual(config.openrouter_headers()['HTTP-Referer'], 'http://job-digest.localhost')
+                self.assertEqual(config.openrouter_headers(feature='cv-tailor')['HTTP-Referer'], 'http://job-digest-cv-tailor.localhost')

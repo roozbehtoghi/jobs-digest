@@ -51,7 +51,7 @@ class Model:
         self.api_key, self.name, self.effort, self.spent = api_key, name, effort, 0.0
 
     def ask(self, feature, system, user, schema, max_tokens=9000):
-        """feature: names the part of the app that asks, for the usage pages at OpenRouter."""
+        """feature: the part of the app that asks. OpenRouter lists it as job-digest-<feature>."""
         body = {
             'model': self.name,
             'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],
@@ -61,11 +61,10 @@ class Model:
             'reasoning': {'effort': self.effort},
             'max_tokens': max_tokens,
             'usage': {'include': True},
-            'metadata': config.openrouter_label('dashboard', feature),
         }
         try:
             r = requests.post(URL, json=body, timeout=(10, 85),
-                              headers=config.openrouter_headers(self.api_key))
+                              headers=config.openrouter_headers(self.api_key, feature))
         except requests.RequestException as exc:
             raise TailorError('The AI did not answer in time. Try again.') from exc
         if r.status_code == 402:
@@ -372,7 +371,7 @@ def _job_text(job):
 def write(model, profile, job, letter=''):
     """First draft, unchecked. Returns {'requirements', 'cv', 'letter'} with every line in state 'new', or 'template' if it is the user's own."""
     base = f"CV facts:\n{_facts_text(profile)}\n\n{_job_text(job)}"
-    raw = model.ask('cv-writing', CV_PROMPT, base, CV_SCHEMA, 12_000)
+    raw = model.ask('cv-tailor', CV_PROMPT, base, CV_SCHEMA, 12_000)
     known, ad = facts(profile), squash(job['ad'])
     wanted = []
     for q in raw['requirements'][:14]:
@@ -413,7 +412,7 @@ def write(model, profile, job, letter=''):
         ids = iter(range(1, 1000))
         named = [[(f'slot{next(ids)}' if slot else '', s) for s, slot in para] for para in parts]
         shown = '\n\n'.join(' '.join(f'<{n}>{s}</{n}>' if n else s for n, s in para) for para in named)
-        raw = model.ask('letter-writing', TEMPLATE_PROMPT, f'{base}\n\nWhat the template already says:\n{said}\n\nTemplate:\n{mask(shown)}', SLOTS_SCHEMA, 6000)
+        raw = model.ask('cover-letter', TEMPLATE_PROMPT, f'{base}\n\nWhat the template already says:\n{said}\n\nTemplate:\n{mask(shown)}', SLOTS_SCHEMA, 6000)
         written = {m[0]: r['sentences'] for r in raw['slots'] if (m := re.search(r'slot\d+', r['slot']))}
         if any(n and not any(s['text'].strip() for s in written.get(n, [])) for para in named for n, _ in para):
             raise TailorError('Part of your letter template was not filled in. Try again.')
@@ -422,7 +421,7 @@ def write(model, profile, job, letter=''):
                                                     [line({'text': s, 'sources': []}, state='template')])] for para in named]
     else:
         example = f'\n\nExample letter by this person. Write in this voice:\n{said}' if letter else ''
-        raw = model.ask('letter-writing', LETTER_PROMPT, base + example, LETTER_SCHEMA, 6000)
+        raw = model.ask('cover-letter', LETTER_PROMPT, base + example, LETTER_SCHEMA, 6000)
         paragraphs = [[line(s) for s in para if s['text'].strip()] for para in raw['paragraphs']]
     # An invented id proves nothing, so it goes; the sentence then has to stand on its real sources.
     for l in (l for para in paragraphs for l in para):
