@@ -47,7 +47,7 @@ A run goes through four steps, each narrowing the ads down further:
 
 ## The dashboard
 
-**Inbox** opens on your latest digest. Search by company, title, location or skill, or select **Needs verification** to focus on uncertain arrangements. The detail pane separates board metadata from excerpts and shows questions to check before applying. The inbox displays no ratings. The matching rules and email still use the configured thresholds.
+**Inbox** opens on your latest digest. Search by company, title, location or skill. The detail pane separates board metadata from excerpts and shows questions to check before applying. The inbox displays no ratings. The matching rules and email still use the configured thresholds.
 
 Use **Save**, **Mark applied**, **Irrelevant** and **Restore** to move a job. **Undo** reverses changes made during the current page session. J/K move through jobs, S saves and X marks a job irrelevant. The personal dashboard shares decisions and reading position across signed-in devices. A separate `inbox.json` object retains snapshots of jobs you moved across digest replacements. Jobs you haven't sorted stay in the inbox for 14 days after they were found. Every delivered job is also archived with its full ad for six months; **Download all jobs (CSV)** below the inbox gives you all of them except those marked irrelevant. The worker reads these decisions so that a job you sorted never comes back, even if it is listed again on another board; **Restore** lifts that. They don't send applications or train the model. Existing installations must apply the [Terraform inbox permission](infra/iam.tf) before deploying the dashboard.
 
