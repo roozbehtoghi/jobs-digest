@@ -27,10 +27,20 @@ class AttributionTests(unittest.TestCase):
         ok.json.return_value = {'choices': [{'message': {'content': '{}'}}]}
         with patch('requests.post', side_effect=[MagicMock(status_code=429), ok, ok]) as post, patch('time.sleep'):
             ai.Reviewer('test-key', 'a/b', '')._post({})
-            cv_tailor.Model('test-key', 'a/b').ask('system', 'text', {})
+            cv_tailor.Model('test-key', 'a/b').ask('cv-writing', 'system', 'text', {})
         self.assertEqual(post.call_count, 3)
         for call in post.call_args_list:
             self.assert_app(call)
+
+    def test_calls_say_which_feature_they_are_for(self):
+        ok = MagicMock(status_code=200)
+        ok.json.return_value = {'choices': [{'message': {'content': '{}'}}]}
+        with patch('requests.post', return_value=ok) as post:
+            cv_tailor.Model('test-key', 'a/b').ask('compatibility', 'system', 'text', {})
+            with patch.object(ai, 'parse', side_effect=ValueError), self.assertRaises(ValueError):
+                ai.Reviewer('test-key', 'a/b', '').review(dict(title='x', company='y', location='', date=''), 'text', 'DE')
+        self.assertEqual([c.kwargs['json']['metadata'] for c in post.call_args_list],
+                         [{'component': 'dashboard', 'feature': 'compatibility'}, {'component': 'worker', 'feature': 'job-review'}])
 
     def test_model_discovery_and_account_lookups(self):
         with patch('requests.get') as get, patch.object(app, '_models', {'items': {}, 'at': 0}):

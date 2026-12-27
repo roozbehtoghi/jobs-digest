@@ -50,7 +50,7 @@ def level(score):
 
 def assess(model, profile, job, today=None):
     known, ad = cv_tailor.facts(profile), cv_tailor.squash(job['ad'])
-    raw = model.ask(PROMPT, f"Today: {today or dt.date.today()}\n\nCV facts:\n{cv_tailor._facts_text(profile)}\n\n{cv_tailor._job_text(job)}", SCHEMA, 8000)
+    raw = model.ask('compatibility', PROMPT, f"Today: {today or dt.date.today()}\n\nCV facts:\n{cv_tailor._facts_text(profile)}\n\n{cv_tailor._job_text(job)}", SCHEMA, 8000)
     rows = []
     for r in raw['requirements'][:16]:
         quote = cv_tailor.squash(r['quote'])

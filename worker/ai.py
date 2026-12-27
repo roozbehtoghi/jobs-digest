@@ -123,6 +123,7 @@ class Reviewer:
             'reasoning': {'effort': self.effort} if self.effort != 'none' else {'enabled': False},
             'max_tokens': 4000,
             'usage': {'include': True},
+            'metadata': config.openrouter_label('worker', 'job-review'),
         }
         if self.temperature is not None:
             body['temperature'] = self.temperature

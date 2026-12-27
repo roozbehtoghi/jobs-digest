@@ -31,6 +31,11 @@ def openrouter_headers(api_key=None):
     return headers
 
 
+def openrouter_label(component, feature):
+    """Which part of the app makes a call. Filter by it in OpenRouter's Logs and Activity, once "Save request metadata" is on there."""
+    return {'component': component, 'feature': feature}
+
+
 # Example profile. Replace it from the dashboard; the saved version lives in the state bucket.
 CANDIDATE = """Senior platform / DevOps engineer. Strongest in Kubernetes (managed clusters on AWS),
 Terraform, GitOps (Argo CD or Flux) and platform security. Holds Kubernetes certifications.
