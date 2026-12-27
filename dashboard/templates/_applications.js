@@ -144,6 +144,7 @@
       assess.disabled = !!(run && !run.error);
       $('span', assess).textContent = m ? 'Assess again' : 'Assess compatibility';
       if (!article) return;
+      $('.job-title', article).append(assess);  // one button, moved to the title of the job on screen
       $$('.fit', article).forEach(n => n.remove());
       let card = null;
       if (run && !run.error) card = el('section', {className: 'fit'}, el('div', {className: 'busy', textContent: 'Comparing your CV with this ad, about 30 seconds. You can keep browsing.'}));
