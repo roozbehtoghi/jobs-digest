@@ -36,13 +36,13 @@
     </div>
     <div class="reader">
       <div id="job-content" aria-live="polite"></div>
+      <div hidden><button id="match-job" type="button" title="Let AI score how well your CV fits this job, about 30 seconds">{{ icon('gauge') }}<span>Assess compatibility</span></button></div>
       <div id="tailor-bar" role="status" hidden></div>
       <div id="job-actions" class="row" hidden>
         <button data-move="saved" title="Save (S)">{{ icon('saved') }}Save</button>
         <button data-move="applied">{{ icon('applied') }}Mark applied</button>
         <button data-move="passed" title="Irrelevant: never show this job again (X)">Irrelevant</button>
         <button data-move="inbox">Restore</button>
-        <button id="match-job" type="button" title="Let AI score how well your CV fits this job, about 30 seconds">{{ icon('gauge') }}<span>Assess compatibility</span></button>
         <button id="tailor-job" type="button" title="Write a CV and cover letter for this job, about 30 seconds and $0.03">{{ icon('spark') }}<span>Tailor CV</span></button>
         <a id="open-ad" class="btn" target="_blank" rel="noopener noreferrer">Open ad {{ icon('external') }}</a>
       </div>
@@ -62,7 +62,7 @@
       <div class="reader-company">{{ avatar(j.company) }}{{ j.company }}
         <span class="pill {{ 'off' if j.verify else 'on' }}">{{ j.arrangement }}</span>
       </div>
-      <h2>{{ j.title }}</h2>
+      <div class="job-title"><h2>{{ j.title }}</h2></div>
       <div class="muted job-meta">{{ j.location or 'Location unspecified' }}{% if j.board %} · {{ j.board.split(':')[-1]|capitalize }}{% endif %}{% if j.date %} · Posted {{ j.date }}{% endif %}</div>
       {% set pay = j.salary or j.ai.salary %}
       {% if pay and pay|lower not in ['not stated', 'not specified', 'unknown'] %}<div class="job-pay">{{ pay }}</div>{% endif %}
