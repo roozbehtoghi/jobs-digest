@@ -14,26 +14,25 @@ import re
 from urllib.parse import urlsplit
 
 
-def openrouter_headers(api_key=None):
-    """Use one app identity for the worker and dashboard, including unauthenticated model discovery."""
+def openrouter_headers(api_key=None, feature=''):
+    """Each feature shows up as its own app at OpenRouter, such as job-digest-compatibility.
+
+    OpenRouter tells apps apart by the host in HTTP-Referer only; another title or path just renames the same app. So the
+    feature goes in front of the host. It is a label: nothing has to answer at that address."""
+    name = f'job-digest-{feature}' if feature else 'job-digest'
     # Send only the configured origin. Never forward a request host, path, query or credentials.
-    origin = 'http://localhost/job-digest'
+    scheme, host = 'http', 'localhost'
     try:
         url = urlsplit(os.environ.get('DASHBOARD_URL', ''))
         if url.scheme in ('http', 'https') and url.hostname and url.username is None:
-            origin = f'{url.scheme}://{url.netloc}'
+            scheme, host = url.scheme, url.netloc
     except ValueError:
         pass
-    headers = {'HTTP-Referer': origin, 'X-OpenRouter-Title': 'job-digest',
-               'X-OpenRouter-App-Visibility': 'hidden'}
+    headers = {'HTTP-Referer': f'{scheme}://{name}.{host}' if feature or host == 'localhost' else f'{scheme}://{host}',
+               'X-OpenRouter-Title': name, 'X-OpenRouter-App-Visibility': 'hidden'}
     if api_key:
         headers['Authorization'] = f'Bearer {api_key}'
     return headers
-
-
-def openrouter_label(component, feature):
-    """Which part of the app makes a call. Filter by it in OpenRouter's Logs and Activity, once "Save request metadata" is on there."""
-    return {'component': component, 'feature': feature}
 
 
 # Example profile. Replace it from the dashboard; the saved version lives in the state bucket.

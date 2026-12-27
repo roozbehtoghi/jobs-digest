@@ -311,7 +311,7 @@ class RouteTests(unittest.TestCase):
 
     def test_from_job_ad_to_pdf(self):
         key = self.tailor()
-        self.assertEqual(self.model.features, ['cv-import', 'cv-writing', 'letter-writing', 'fact-check', 'fact-check-repair'])
+        self.assertEqual(self.model.features, ['cv-import', 'cv-tailor', 'cover-letter', 'fact-check', 'fact-check-repair'])
         item = self.get('/data').json['items'][0]
         self.assertEqual((item['status'], item['job']), ('ready', inbox.job_id(self.job)))
         pdf = self.get(f'/{key}/both.pdf?download')

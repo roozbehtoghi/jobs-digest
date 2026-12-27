@@ -123,7 +123,6 @@ class Reviewer:
             'reasoning': {'effort': self.effort} if self.effort != 'none' else {'enabled': False},
             'max_tokens': 4000,
             'usage': {'include': True},
-            'metadata': config.openrouter_label('worker', 'job-review'),
         }
         if self.temperature is not None:
             body['temperature'] = self.temperature
@@ -154,7 +153,7 @@ class Reviewer:
 
     def _post(self, body):
         for wait in (3, 10, 0):
-            response = requests.post(URL, json=body, timeout=self.timeout, headers=config.openrouter_headers(self.api_key))
+            response = requests.post(URL, json=body, timeout=self.timeout, headers=config.openrouter_headers(self.api_key, 'job-review'))
             if response.status_code not in (429, 502, 503) or not wait:
                 return response
             time.sleep(wait)  # busy provider: many ads are reviewed at once
