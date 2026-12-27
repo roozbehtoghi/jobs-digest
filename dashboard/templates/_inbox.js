@@ -8,7 +8,7 @@
     const progress = $('#review-progress');
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     for (const row of rows) {
-      const company = $('.company-line span', row).textContent;
+      const company = $('.company', row).textContent;
       let hash = 0;
       for (const letter of company) hash = (hash * 31 + letter.codePointAt(0)) % 360;
       row.style.setProperty('--hue', hash);
@@ -63,7 +63,7 @@
       });
       const done = rows.filter(row => start.has(row) && row.dataset.status !== 'inbox').length;
       progress.hidden = !start.size || folder !== 'inbox';
-      $('span', progress).textContent = done + ' of ' + start.size + ' reviewed this session';
+      progress.title = $('span', progress).textContent = done + ' of ' + start.size + ' reviewed this session';
       $('progress', progress).max = start.size || 1;
       $('progress', progress).value = done;
       visible = matches.filter(row => row.dataset.status === folder);

@@ -144,7 +144,7 @@
       assess.disabled = !!(run && !run.error);
       $('span', assess).textContent = m ? 'Assess again' : 'Assess compatibility';
       if (!article) return;
-      $('.job-title', article).append(assess);  // one button, moved to the title of the job on screen
+      $('.job-head', article).append(assess);  // one button, moved to the title of the job on screen
       $$('.fit', article).forEach(n => n.remove());
       let card = null;
       if (run && !run.error) card = el('section', {className: 'fit'}, el('div', {className: 'busy', textContent: 'Comparing your CV with this ad, about 30 seconds. You can keep browsing.'}));
@@ -165,12 +165,12 @@
                 r.evidence.length ? el('div', {className: 'hint', textContent: 'CV: ' + r.evidence.join(' · ')}) : null)))),
             el('p', {className: 'hint', textContent: 'Scored by ' + m.model + ' on ' + days(m.at) + '. An estimate, not what the employer sees.'})));
       }
-      if (card) { const meta = [...$$('.job-meta,.job-pay,.job-skills', article)].pop(); meta.after(card); }
+      if (card) $('.job-main', article).prepend(card);
     }
     function badges() {
       $$('.job-row').forEach(row => {
         const m = data.matches[row.dataset.id]; $$('.fit-tag', row).forEach(n => n.remove());
-        if (m) $('.job-line', row).append(el('span', {className: 'fit-tag fit-' + m.level, title: 'Your compatibility: ' + m.score + ' of 100', textContent: LEVEL[m.level]}));
+        if (m) $('.job-top', row).append(el('span', {className: 'fit-tag fit-' + m.level, title: 'Your compatibility: ' + m.score + ' of 100', textContent: LEVEL[m.level]}));
       });
     }
     function bar() {

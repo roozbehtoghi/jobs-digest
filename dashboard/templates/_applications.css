@@ -44,14 +44,13 @@
 .cols>.card+.card,.app-grid>.card+.card{margin-top:0}
 .callout.tip{background:var(--accent-soft);color:var(--text)}
 /* On the job ad */
-#tailor-bar{padding:12px 20px;border-top:1px solid var(--line);background:var(--surface-2);font-size:13.5px}
+#tailor-bar{flex:none;padding:9px 14px;border-bottom:1px solid var(--line);background:var(--surface-2);font-size:13.5px}
 #tailor-bar .btn,#tailor-bar button:not(.linkish){padding:6px 11px;font-size:13px}
 #tailor-bar textarea{min-height:90px;margin:8px 0}
 #tailor-bar .err{color:var(--err)}
-@media(max-width:760px){ #tailor-bar{order:-1;padding:10px;border-top:none;border-bottom:1px solid var(--line)}}
 
 /* Compatibility */
-.fit{--fit:var(--accent);border:1px solid var(--line);border-left:3px solid var(--fit);border-radius:10px;padding:14px 16px;margin:14px 0;background:var(--surface-2)}
+.fit{--fit:var(--accent);border:1px solid var(--line);border-left:3px solid var(--fit);border-radius:10px;padding:12px 16px;margin:0 0 14px;background:var(--surface-2)}
 .fit-low{--fit:var(--err)}.fit-medium{--fit:var(--warn)}.fit-high,.fit-ideal{--fit:var(--ok)}
 .fit-head{display:flex;align-items:end;gap:10px}
 .fit-head>div>b{display:block;font-size:19px;letter-spacing:-.02em;color:var(--fit)}
@@ -63,8 +62,6 @@
 .fit .needs{margin:8px 0}.fit .need{font-size:13.5px}
 .fit .err{color:var(--err)}
 .need .met{color:var(--ok)}.need .partly{color:var(--warn)}.need .missing{color:var(--err)}
-.fit-tag{color:var(--fit);font-weight:650;font-size:11.5px;margin-left:8px;white-space:nowrap}
+.fit-tag{color:var(--fit);font-weight:650;font-size:11px;white-space:nowrap}
 .fit-tag::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--fit);margin-right:4px}
-.job-title{display:flex;align-items:flex-start;gap:4px 14px;flex-wrap:wrap;margin-bottom:6px}
-.job-title h2{flex:1 1 260px;min-width:0}
 #match-job{flex:none;padding:8px 13px;font-size:13px;color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
