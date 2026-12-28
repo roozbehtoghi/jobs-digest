@@ -63,8 +63,10 @@ class Model:
             'usage': {'include': True},
         }
         try:
-            r = requests.post(URL, json=body, timeout=(10, 85),
-                              headers=config.openrouter_headers(self.api_key, feature))
+            r = requests.post(URL, json=body, timeout=(10, 85), headers=config.openrouter_headers(self.api_key, feature))
+            if r.status_code == 400 and self.effort == 'none' and 'reasoning is mandatory' in r.text.lower():
+                self.effort = 'low'  # some models can't answer without thinking first
+                return self.ask(feature, system, user, schema, max_tokens)
         except requests.RequestException as exc:
             raise TailorError('The AI did not answer in time. Try again.') from exc
         if r.status_code == 402:

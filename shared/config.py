@@ -117,7 +117,7 @@ DEFAULTS = {
     'ai_model': 'mistralai/mistral-5-flash',
     'ai_reasoning_effort': 'low',
     'cv_model': 'openai/gpt-6.2-sol',  # writes tailored CVs and cover letters in the dashboard
-    'match_model': 'mistralai/mistral-5-flash',  # scores how well the CV fits an ad, when asked in the dashboard
+    'match_model': 'anthropic/claude-haiku-5.5',  # scores how well the CV fits an ad, when asked in the dashboard
     'ai_min_fit': 5,
     'alert_apify_remaining_usd': 1.00,
     'alert_openrouter_remaining_usd': 2.00,
