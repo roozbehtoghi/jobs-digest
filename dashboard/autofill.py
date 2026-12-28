@@ -1,8 +1,9 @@
-"""What the browser extension (extension/) needs to fill in an application form.
+"""What the browser extension (in extension/) needs to fill in an application form.
 
 The extension fills name, email, phone and links itself. It sends the other questions here, and the AI answers them from three
 sources only: the standard answers the user saved, the facts in their CV, and the job ad. Code then checks every answer:
-  - personal questions (gender, ethnicity, health, ...) and declarations are never answered, whatever the model says;
+  - personal questions (gender, ethnicity, health, ...) and declarations are never answered, whatever the model says. Only if the user
+    switched it on, code agrees to privacy notices;
   - work permits, pay, notice and the like are answered only from what the user saved, never guessed from the CV;
   - a choice must be one of the options on the form;
   - written text is checked against its CV facts, by code and by a second model, and marked for a closer look if it says more.
@@ -12,12 +13,13 @@ import datetime as dt
 import json
 import re
 
-from flask import Blueprint, abort, request, session
+from flask import Blueprint, Response, abort, request, session
 
 import applications
 import config
 import cv_pdf
 import cv_tailor
+import extension_zip
 import inbox
 
 ANSWERS = applications.ANSWERS  # {'answers': {key: text}, 'memory': [{'q': question, 'a': answer}]}, memory newest first
@@ -31,8 +33,8 @@ STANDARD = {
     'company': 'Current employer', 'work_countries': 'Countries or regions where they may work without a visa or sponsorship',
     'nationality': 'Nationality', 'salary': 'Salary expectation', 'notice': 'Notice period or earliest start',
     'relocate': 'Willing to relocate', 'office': 'Willing to work in an office', 'travel': 'Willing to travel',
-    'on_call': 'Willing to be on call'}
-CONTACT = ('email', 'phone', 'linkedin', 'github', 'website')  # filled in by the extension, so the model never sees them
+    'on_call': 'Willing to be on call', 'privacy': 'Always agrees to privacy notices (yes or empty)'}
+CONTACT = ('email', 'phone', 'linkedin', 'github', 'website', 'privacy')  # used by code only, so the model never sees them
 
 # Personal questions are the user's own to answer or skip.
 PRIVATE = re.compile(r'\b(gender|sex|sexual|orientation|transgender|pronouns?|race|racial|ethnic\w*|hispanic|latin[oax]|veteran|disabilit\w*|disabled|'
@@ -41,6 +43,12 @@ PRIVATE = re.compile(r'\b(gender|sex|sexual|orientation|transgender|pronouns?|ra
 # Declarations: ticking one is a promise made by the user.
 CONSENT = re.compile(r'\b(consent|i agree|agree to|i acknowledge|acknowledge that|i certify|i declare|i understand|i confirm|confirm that you|'
                      r'privacy (?:policy|notice|statement)|terms (?:and|of|&)|data processing|gdpr|signature|own words)\b', re.I)
+# Agreeing that the employer may use the application data, also to get in touch about its other jobs, which is what these boxes usually
+# say. Not covered: anything that promises or permits more than that.
+PRIVACY = re.compile(r'\b(privacy|data (?:protection|processing|consent|policy)|personal (?:data|information)|gdpr|dsgvo|datenschutz\w*)\b', re.I)
+MORE_THAN_PRIVACY = re.compile(r'\b(certify|declare|true and|truthful|accurate|recording|recorded|record|transcri\w+|background check|references?|marketing|newsletter|'
+                               r'sms|text messages?|third part(?:y|ies)|sell)\b', re.I)
+AGREE = re.compile(r"(?:yes|i (?:have read|agree|accept|acknowledge|consent|confirm|understand)|agreed?|accept(?:ed)?|acknowledged?|confirm(?:ed)?|consent|ja|ich stimme|einverstanden)\b(?!.*\b(?:not|nicht)\b)", re.I)
 # Only the user knows these, so an answer must rest on something they saved.
 PERSONAL_FACT = re.compile(r'\b(visa|sponsor\w*|work permit|permit|right to work|(?:legally )?(?:authori[sz]ed|eligible|entitled|allowed) to work|work authori[sz]ation|'
                            r'citizen\w*|nationalit\w*|clearance|salary|compensation|pay expect\w*|expected pay|day rate|notice|start date|when (?:can|could) you|'
@@ -71,6 +79,7 @@ Facts and choices:
   if that is what they saved. If the question depends on the country and the job could be in several with different answers, basis is unknown.
 - "Have you ...?" and "Do you have experience with ...?": answer yes if CV facts show it, also when they use other words. Running clusters for other teams
   is running Kubernetes in production, including rollouts and recovery. If the CV says nothing about it, basis is unknown, not no.
+  Read every fact before you decide: leaving a question open that the CV settles costs the person time.
 - Years of experience: add up the dates of the roles that show it, up to today, and answer with a number. Overlapping roles count once. Cite those roles (r1).
 - A saved note is an earlier answer by this person to a similar question. Reuse it if it fits this question, adapted to the company.
 
@@ -117,6 +126,18 @@ def private(field):
     if PRIVATE.search(field['label']):
         return 'private'
     return 'consent' if CONSENT.search(field['label']) or (field.get('type') == 'tick' and CONSENT.search(field['help'])) else ''
+
+
+def agree(field):
+    """The option that agrees to a plain privacy notice, or ''."""
+    asked = ' '.join([field['label'], field['help'], *(field['options'] if field['type'] == 'tick' else [])])
+    if private(field) == 'private' or not field['options'] or not PRIVACY.search(asked) or MORE_THAN_PRIVACY.search(asked) or OWN_WORDS.search(asked):
+        return ''
+    if private(field) != 'consent' and not CONSENT.search(asked) and not re.search(r'\bread\b', asked, re.I):
+        return ''  # a question about privacy, such as experience with it
+    if len(field['options']) == 1:
+        return field['options'][0]
+    return next((o for o in field['options'] if AGREE.match(o)), '')
 
 
 def read_fields(raw):
@@ -200,7 +221,7 @@ def suggest(model, checker, profile, me, memory, job, fields, wish='', today=Non
                     check = 'Fill in the part in square brackets.'
                 else:
                     evidence = [known.get(s) or saved[s] for s in sources]
-                    check = cv_tailor.code_check(value, evidence, names, f"{job['title']} {job['company']} {f['label']} {job['ad']}")
+                    check = cv_tailor.code_check(re.sub(r"\bI['’](?:m|ve|d|ll)\b", 'I', value), evidence, names, f"{job['title']} {job['company']} {f['label']} {job['ad']}")
             if a['basis'] == 'cv' and re.search(r'\byears\b', f['label'], re.I) and re.search(r'\d', value):
                 check = 'Worked out from the dates in your CV. Check it.'
         if PERMIT.search(f['label']):
@@ -230,6 +251,13 @@ def audit(checker, answers, ad):
 def create(bucket_of, login_required, api_key):
     bp = Blueprint('autofill', __name__)
 
+    @bp.get('/extension.zip')
+    @login_required
+    def download():
+        resp = Response(extension_zip.build(), mimetype='application/zip')
+        resp.headers.set('Content-Disposition', 'attachment', filename=f'jobmaster-autofill-{extension_zip.version()}.zip')
+        return resp
+
     def stored():
         data, generation = applications.load(bucket_of(), ANSWERS)
         return {'answers': data.get('answers', {}), 'memory': data.get('memory', [])}, generation
@@ -255,7 +283,7 @@ def create(bucket_of, login_required, api_key):
         ready = {i['job']: i['id'] for i in reversed(applications.load(bucket_of(), applications.INDEX)[0].get('items', []))
                  if i.get('job') and i['status'] == 'ready'}  # the newest one per job
         digest, state = (applications.load(bucket_of(), n)[0] for n in ('digest.json', inbox.FILE))
-        return {'csrf': session['csrf'], 'has_cv': bool(profile), 'me': person(profile, saved['answers']), 'saved': saved['answers'], 'memory': saved['memory'],
+        return {'csrf': session['csrf'], 'extension': extension_zip.version(), 'has_cv': bool(profile), 'me': person(profile, saved['answers']), 'saved': saved['answers'], 'memory': saved['memory'],
                 'jobs': [{k: j.get(k) or '' for k in ('id', 'title', 'company', 'folder', 'board', 'has_ad')} | {'application': ready.get(j['id'], '')}
                          for j in inbox.entries(digest, state)]}
 
@@ -292,10 +320,12 @@ def create(bucket_of, login_required, api_key):
                'location': text(found.get('location') or request.form.get('location'), 200), 'board': board_name(found.get('board'))}
         saved, _ = stored()
         model, checker = cv_tailor.Model(key, WRITER), cv_tailor.Model(key, cv_tailor.CHECKER)
+        me = person(profile, saved['answers'])
+        agreed = {f['id']: {'values': [option], 'basis': 'agreed', 'check': '', 'sources': []} for f in fields if me['privacy'] and (option := agree(f))}
         try:
-            answers, own_words = suggest(model, checker, profile, person(profile, saved['answers']), saved['memory'], job, fields, text(request.form.get('wish'), 1500))
+            answers, own_words = suggest(model, checker, profile, me, saved['memory'], job, [f for f in fields if f['id'] not in agreed], text(request.form.get('wish'), 1500))
         except cv_tailor.TailorError as exc:
             return {'error': str(exc)}, 422
-        return {'answers': answers, 'left': {f['id']: why for f in fields if (why := private(f))}, 'own_words': own_words, 'cost': round(model.spent + checker.spent, 5)}
+        return {'answers': answers | agreed, 'left': {f['id']: why for f in fields if f['id'] not in agreed and (why := private(f))}, 'own_words': own_words, 'cost': round(model.spent + checker.spent, 5)}
 
     return bp

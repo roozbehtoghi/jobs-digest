@@ -2,6 +2,8 @@
 (() => {
   if (globalThis.jobmasterLink) return;
   globalThis.jobmasterLink = true;
+  document.documentElement.dataset.extension = chrome.runtime.getManifest().version;
+  document.dispatchEvent(new CustomEvent('extension-here'));
   const opened = event => {
     const link = event.target.closest?.('#open-ad');
     if (link?.dataset.job && event.button < 2) chrome.runtime.sendMessage({type: 'opening', job: link.dataset.job}).catch(() => {});

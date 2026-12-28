@@ -9,6 +9,7 @@ const GROUPS = [
   ['Only you know these', [['work_countries', 'Where may you work without a visa?', 'For example: all EU countries as an EU citizen. For the UK I need sponsorship.', 1], ['nationality', 'Nationality'], ['salary', 'Salary expectation', 'For example: 85,000 EUR gross a year'],
     ['notice', 'Notice period or earliest start', 'For example: 3 months to the end of a month'], ['relocate', 'Would you relocate?', 'For example: no, remote only'], ['office', 'Office days', 'For example: up to 2 days a month in Berlin'],
     ['travel', 'Travel', 'For example: 2 to 4 trips a year'], ['on_call', 'On-call', 'For example: yes, in a fair rotation']]]];
+const PRIVACY = ['privacy', 'Always agree to privacy notices'];  // the one switch among the answers
 
 function connect(host, note) {
   const box = $('connect');
@@ -26,10 +27,12 @@ function connect(host, note) {
 
 function form(data) {
   $('grid').replaceChildren(...GROUPS.flatMap(([title, rows]) => [make('h3', {textContent: title}), ...rows.map(([key, label, placeholder = '', full]) =>
-    make('div', {className: full ? 'full' : ''}, make('label', {htmlFor: key, textContent: label}), make('input', {id: key, name: key, value: data.me[key] || '', placeholder, maxLength: 500})))]));
+    make('div', {className: full ? 'full' : ''}, make('label', {htmlFor: key, textContent: label}), make('input', {id: key, name: key, value: data.me[key] || '', placeholder, maxLength: 500})))]),
+    make('label', {className: 'switch full'}, make('input', {type: 'checkbox', id: PRIVACY[0], checked: !!data.me.privacy}), make('span', {}, make('b', {textContent: PRIVACY[1]}),
+      make('span', {className: 'muted small', textContent: 'Ticks "I have read the privacy notice" and "you may process my data for this application" for you, also when the employer may contact you about its other jobs. Not covered: certifying that everything is true, recordings, marketing or passing your data on.'}))));
   $('answers').onsubmit = async event => {
     event.preventDefault();
-    const all = Object.fromEntries(new FormData($('answers')));
+    const all = {...Object.fromEntries(new FormData($('answers'))), privacy: $('privacy').checked ? 'yes' : ''};
     // Details that still match the CV are not stored, so a new CV keeps updating them.
     const changed = Object.fromEntries(Object.entries(all).filter(([key, value]) => value.trim() !== (data.me[key] || '') || data.saved[key]));
     $('saved').textContent = 'Saving…';

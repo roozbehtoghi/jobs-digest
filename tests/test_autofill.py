@@ -1,6 +1,8 @@
+import io
 import json
 import re
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +10,7 @@ from google.api_core.exceptions import NotFound
 
 from tests import paths  # noqa: F401
 import autofill
+import extension_zip
 from tests.test_applications import AD, RAW
 
 import cv_tailor
@@ -104,7 +107,7 @@ class SuggestTests(unittest.TestCase):
 
     def test_written_texts_are_checked_twice(self):
         ask = [field('f1', 'Tell us about your work', 'long')]
-        good, _ = self.ask(ask, [said('f1', 'At Acme I operate 50+ EKS clusters in AWS.', 'written', 'r1b1')])
+        good, _ = self.ask(ask, [said('f1', 'At Acme I operate 50+ EKS clusters in AWS. There I’ve written Terraform modules and I’m on EKS.', 'written', 'r1b1', 'r1b2')])
         self.assertEqual((good['f1']['basis'], good['f1']['check']), ('written', ''))
         self.assertIn('Platform Engineer, Acme GmbH, 2024 - Present', good['f1']['sources'])  # the job behind a fact proves its dates
         wrong, _ = self.ask(ask, [said('f1', 'I operate 90 EKS clusters.', 'written', 'r1b1')])
@@ -131,6 +134,24 @@ class SuggestTests(unittest.TestCase):
             self.assertEqual(list(answers), ['f3'], rule)
         for fine in ('Describe your experience with AI tools', 'Tell us about a time an AI tool changed how you work'):
             self.assertFalse(autofill.OWN_WORDS.search(fine), fine)
+
+    def test_privacy_notices_are_told_apart_from_other_promises(self):
+        yes = [('I consent to Pay Co processing my personal data provided in this application in accordance with the GDPR', 'tick', ['Confirm']),
+               ('Data Consent', 'choice', ['I agree']), ('Please confirm that you have read and agree to our Recruitment Privacy Notice', 'choice', ['Yes, I agree', 'No']),
+               ("By selecting 'I acknowledge', you confirm that you have read our Candidate Privacy Statement", 'choice', ['I acknowledge']),
+               ('Datenschutz: Ich habe die Hinweise gelesen (read)', 'choice', ['Nein', 'Ja'])]
+        for label, kind, options in yes:
+            self.assertIn(autofill.agree(field('f', label, kind, options)), ('Confirm', 'I agree', 'Yes, I agree', 'I acknowledge', 'Ja'), label)
+        ashby = field('f', 'Data Consent', 'choice', ['I agree', 'No, I do not agree'],
+                      help='Do you agree to allow Faculty AI to contact you about job opportunities for up to 1 year? Recruiting Privacy Policy')
+        self.assertEqual(autofill.agree(ashby), 'I agree')
+        no = [('I certify that my answers are true and I accept the privacy policy', 'tick', ['Yes']), ('I agree to use only my own words', 'choice', ['Yes']),
+              ('I agree to the privacy policy and to answer without using AI', 'choice', ['Yes']),
+              ('Pay Co may use my personal data for marketing', 'tick', ['Yes']), ('I consent to the recording of my interview', 'tick', ['Yes']),
+              ('Do you have experience with data protection?', 'choice', ['Yes', 'No']), ('I consent to the processing of my disability data', 'tick', ['Yes']),
+              ('Do you agree to our privacy notice?', 'choice', ['I do not agree', 'Yes, but not for marketing']), ('I agree to the terms of employment', 'tick', ['Yes'])]
+        for label, kind, options in no:
+            self.assertEqual(autofill.agree(field('f', label, kind, options)), '', label)
 
     def test_long_texts_end_at_a_sentence(self):
         self.assertEqual(autofill.fit('One two. Three four. Five six seven.', 24), 'One two. Three four.')
@@ -191,6 +212,32 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.call('/app/autofill/data').get_json()['jobs'][0]['folder'], 'applied')
         self.assertIn('CV', self.call('/app/autofill/suggest', csrf=token, fields='[]').get_json()['error'])
 
+    def test_privacy_notices_are_agreed_to_only_if_switched_on(self):
+        with patch.object(cv_tailor.Model, 'ask', return_value=RAW):
+            from tests.test_applications import CV
+            self.files['applications/cv.json'] = json.dumps({'profile': cv_tailor.split_cv(cv_tailor.Model('k', 'm'), CV, [])})
+        import app
+        fields = json.dumps([field('f1', 'I agree to the privacy policy', 'tick', ['I agree']), field('f2', 'I certify that all is true', 'tick', ['Yes'])])
+        token = self.call('/app/autofill/data').get_json()['csrf']
+        with patch.object(app, 'read_secret', return_value='key'):
+            off = self.call('/app/autofill/suggest', csrf=token, fields=fields).get_json()
+            self.call('/app/autofill/answers', csrf=token, privacy='yes')
+            on = self.call('/app/autofill/suggest', csrf=token, fields=fields).get_json()
+        self.assertEqual((off['answers'], off['left']), ({}, {'f1': 'consent', 'f2': 'consent'}))
+        self.assertEqual((on['answers']['f1']['values'], on['answers']['f1']['basis'], on['left']), (['I agree'], 'agreed', {'f2': 'consent'}))
+
+    def test_the_extension_can_be_downloaded(self):
+        got = self.call('/app/autofill/extension.zip')
+        self.assertEqual((got.status_code, got.mimetype), (200, 'application/zip'))
+        with zipfile.ZipFile(io.BytesIO(got.data)) as z:
+            manifest = json.loads(z.read('jobmaster-autofill/manifest.json'))
+            self.assertEqual({n.split('/')[0] for n in z.namelist()}, {'jobmaster-autofill'})
+        self.assertIn(manifest['version'], got.headers['Content-Disposition'])
+        self.assertEqual(self.call('/app/autofill/data').get_json()['extension'], manifest['version'])
+        self.assertEqual(extension_zip.build(), got.data)  # the release has the same bytes
+        self.login = {}
+        self.assertEqual(self.call('/app/autofill/extension.zip').status_code, 403)
+
     def test_login_and_token_are_still_needed(self):
         self.assertEqual(self.call('/app/autofill/answers', csrf='wrong', notice='x').status_code, 403)
         self.ORIGIN = {'Origin': 'https://evil.example'}
@@ -205,19 +252,19 @@ class WebTests(unittest.TestCase):
 class ExtensionTests(unittest.TestCase):
     """The extension is shared by everyone who runs their own JobMaster."""
     def test_it_belongs_to_nobody_in_particular(self):
-        for file in (ROOT / 'extension').rglob('*'):
+        for file in (ROOT / 'dashboard/extension').rglob('*'):
             if file.suffix in ('.js', '.json', '.html', '.css', '.md'):
                 self.assertNotRegex(file.read_text(), r'(?i)didi|rooz|yadid|run\.app/', file.name)
 
     def test_it_asks_for_little_and_never_submits(self):
-        manifest = json.loads((ROOT / 'extension/manifest.json').read_text())
+        manifest = json.loads((ROOT / 'dashboard/extension/manifest.json').read_text())
         self.assertEqual(set(manifest['permissions']), {'sidePanel', 'storage', 'unlimitedStorage', 'scripting', 'activeTab'})
         self.assertNotIn('https://*/*', manifest['host_permissions'])
-        code = ''.join(f.read_text() for f in (ROOT / 'extension').glob('*.js'))
+        code = ''.join(f.read_text() for f in (ROOT / 'dashboard/extension').glob('*.js'))
         self.assertNotRegex(code, r'\.(submit|requestSubmit)\(|innerHTML = (?!`)|eval\(')
 
     def test_the_settings_page_has_every_standard_answer(self):
-        keys = set(re.findall(r"\['(\w+)', '", (ROOT / 'extension/setup.js').read_text().split('const GROUPS')[1].split('function')[0]))
+        keys = set(re.findall(r"\['(\w+)', '", (ROOT / 'dashboard/extension/setup.js').read_text().split('const GROUPS')[1].split('function')[0]))
         self.assertEqual(keys, set(autofill.STANDARD))
 
 

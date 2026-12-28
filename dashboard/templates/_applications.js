@@ -64,6 +64,14 @@
       try { await call('/forget', {what: 'all'}); await refresh(); say('Everything in this section was deleted.', true); } catch (e) { say(e.message); }
     };
 
+    // The extension writes its version on this page.
+    function extension() {
+      const version = document.documentElement.dataset.extension, newest = {{ extension_version|tojson }};
+      if (version) $('#extension-state').textContent = version === newest ? 'Installed, version ' + version : 'Version ' + newest + ' is out. You have ' + version + '.';
+    }
+    document.addEventListener('extension-here', extension);
+    extension();
+
     async function refresh() {
       data = await call('/data');
       $$('.doc', root).forEach(card => {

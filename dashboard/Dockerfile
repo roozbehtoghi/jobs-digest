@@ -7,6 +7,7 @@ COPY shared/config.py dashboard/*.py ./
 COPY dashboard/templates ./templates
 COPY dashboard/static ./static
 COPY dashboard/fonts ./fonts
+COPY dashboard/extension ./extension
 ENV PYTHONUNBUFFERED=1
 USER nobody
 CMD ["sh", "-c", "exec gunicorn --bind :$PORT --workers 1 --threads 8 --timeout 60 app:app"]

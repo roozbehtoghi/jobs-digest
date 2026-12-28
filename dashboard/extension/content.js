@@ -12,10 +12,11 @@
     : /(^|\.)ashbyhq\.com$/.test(host) ? 'Ashby' : '';
 
   async function until(test, ms = 2000, step = 40) {
-    for (const end = Date.now() + ms; ;) {
+    const end = Date.now() + ms;
+    for (let tries = 1; ; tries++) {
       const value = test();
       if (value) return value;
-      if (Date.now() > end) return null;
+      if (Date.now() > end && tries > 5) return null;  // Chrome slows the clock down in tabs that are not in front
       await sleep(step);
     }
   }
@@ -75,31 +76,38 @@
   // ---------- custom dropdowns ----------
 
   const comboBox = el => el.closest('.select__container, .select-shell, [class*=inputContainer], [class*=combobox]') || el.parentElement;
+  const lists = () => [...document.querySelectorAll('[role=listbox], .select__menu')].filter(list => seen(list) && !list.closest('.iti__dropdown-content'));
+  const appeared = new WeakMap();  // dropdown -> a list that is drawn elsewhere on the page
   function listOf(el) {
     const id = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
-    const lists = [id && document.getElementById(id), comboBox(el).querySelector('[role=listbox], .select__menu'),
-      ...[...document.querySelectorAll('[role=listbox], .select__menu')].filter(list => !list.closest('.iti__dropdown-content'))];
-    return lists.find(list => list && seen(list)) || null;
+    return [id && document.getElementById(id), comboBox(el).querySelector('[role=listbox], .select__menu'), appeared.get(el)].find(list => list?.isConnected && seen(list)) || null;
   }
   const optionsIn = list => list ? [...list.querySelectorAll('[role=option], .select__option')].filter(seen) : [];
   const press = (el, ...types) => types.forEach(type => el.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, {bubbles: true, cancelable: true, button: 0, view: window})));
 
   async function openList(el) {
     if (listOf(el)) return listOf(el);
+    const before = lists();  // a list that was already there belongs to another question
+    const opened = () => {
+      const fresh = listOf(el) || lists().find(list => !before.includes(list));
+      if (fresh) appeared.set(el, fresh);
+      return fresh;
+    };
     el.focus();
     press(el.closest('.select__control') || el, 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click');
-    let list = await until(() => listOf(el), 250);
+    let list = await until(opened, 300);
     if (!list) {
       const toggle = comboBox(el).querySelector('button');
       if (toggle) press(toggle, 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click');
-      list = await until(() => listOf(el), 350);
+      list = await until(opened, 400);
     }
     return list;
   }
-  function closeList(el) {
+  async function closeList(el) {
     if (listOf(el)) el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true}));
     el.blur();
     el.dispatchEvent(new FocusEvent('focusout', {bubbles: true}));
+    await until(() => !listOf(el), 500, 15);
   }
   const comboValue = el => tidy([...comboBox(el).querySelectorAll('.select__single-value, .select__multi-value__label')].map(x => x.innerText).join(', ')) || tidy(el.value || (el.tagName === 'BUTTON' ? el.innerText : ''));
 
@@ -182,7 +190,7 @@
         await until(() => !/loading/i.test(listOf(field.el)?.innerText || ''), 1500);
         field.options = optionsIn(listOf(field.el)).map(option => tidy(option.innerText)).filter(text => !/^no (options|results)/i.test(text));
         field.many = !!list?.matches('[aria-multiselectable=true]') || !!comboBox(field.el).querySelector('[class*=value-container--is-multi]');
-        closeList(field.el);
+        await closeList(field.el);
       }
       fields.set(id, field);
       out.push({id, label: field.label, help: field.help, required: field.required, value: field.value, kind: field.kind, options: field.options, max: field.max,
@@ -228,14 +236,14 @@
     }
     if (!option) {
       if (el.tagName === 'INPUT' && el.value) type(el, '');
-      closeList(el);
+      await closeList(el);
       return false;
     }
     const text = flat(option.innerText);
     option.scrollIntoView({block: 'nearest'});
     press(option, 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click');
     await until(() => comboValue(el), 600);
-    if (!field.many) closeList(el);
+    if (!field.many) await closeList(el);
     const now = flat(comboValue(el));
     return !!now && (text.includes(now) || now.includes(text) || now.includes(flat(wanted)));
   }
@@ -268,7 +276,7 @@
     if (field.type === 'combo') {
       let ok = true;
       for (const one of values) ok = await pick(field, one, near) && ok;
-      if (field.many) closeList(el);
+      if (field.many) await closeList(el);
       return ok;
     }
     if (field.type === 'date' && el.type !== 'date') {
