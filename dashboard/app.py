@@ -29,6 +29,7 @@ from google.cloud import storage
 import ad_text
 import applications
 import archive
+import autofill
 import chat
 import config
 import inbox
@@ -175,7 +176,9 @@ def csrf_protect():
     # Browsers send "Origin: null" in some privacy modes; the CSRF token below still guards every other form.
     origin = request.headers.get('Origin')
     allowed = {request.headers.get('X-Forwarded-Host'), request.host}
-    if origin and origin != 'null' and urlparse(origin).netloc not in allowed:
+    # The browser extension. Only an extension the user has allowed on this site gets the login cookies and can read the token.
+    extension = urlparse(origin or '').scheme == 'chrome-extension'
+    if origin and origin != 'null' and not extension and urlparse(origin).netloc not in allowed:
         abort(403)
     if request.path != APP + '/login' and not hmac.compare_digest(request.form.get('csrf', ''), session.get('csrf', '-')):
         abort(403)
@@ -451,6 +454,7 @@ def run_now():
 
 app.register_blueprint(applications.create(lambda: bucket(), login_required, lambda: read_secret('/secrets/openrouter/key')),
                        url_prefix=APP + '/applications')
+app.register_blueprint(autofill.create(lambda: bucket(), login_required, lambda: read_secret('/secrets/openrouter/key')), url_prefix=APP + '/autofill')
 
 
 if __name__ == '__main__':

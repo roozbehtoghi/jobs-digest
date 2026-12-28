@@ -10,6 +10,7 @@ It works for any kind of job: platform engineering, product design, data science
 - **AI that reads the ads for you:** it checks whether a job is really remote, whether you can do it from your country, whether it needs a language you don't speak or a security clearance, and how well it fits you (0–10). Then it explains why in one line.
 - **Fewer repeats.** it remembers what you've seen, across boards and countries.
 - **Cheap to run:** about $0.40 per run at default settings (almost all of it scraping; the AI review is about 3 cents), with email alerts before an account runs dry.
+- **Fills in the application forms:** a [Chrome extension](extension/README.md) for Greenhouse, Lever and Ashby attaches your tailored CV and letter and answers the questions it can prove. You press Submit.
 - **Deploys itself:** push to `main` and GitHub Actions rebuilds only the part you changed, with no cloud keys stored in GitHub.
 
 > 🤖 **Setting this up with an AI coding agent?** Point it at this file. [Set it up](#set-it-up) is written as a runbook: it lists what to ask you, in order, and the exact commands to run.
