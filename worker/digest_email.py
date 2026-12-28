@@ -100,6 +100,11 @@ def subject(jobs, today, title):
     return f'{title}: {lead}{len(jobs)} new ({when})'
 
 
+def link(job):
+    """The employer's own page if it was found, otherwise the ad on the job board."""
+    return safe_url(job.get('employer_url')) or safe_url(job['url'])
+
+
 def text_body(jobs, errors, notes, today, dashboard, title):
     lines = [subject(jobs, today, title), '']
     for i, (name, _, _) in enumerate(TIERS):
@@ -121,7 +126,7 @@ def text_body(jobs, errors, notes, today, dashboard, title):
             c = checks(j)
             if c:
                 lines.append('    Check: ' + '; '.join(c))
-            lines += [f"    {safe_url(j['url'])}", '']
+            lines += [f'    {link(j)}', '']
     if not jobs:
         lines += ['No new qualifying jobs this time.', '']
     if errors:
@@ -138,7 +143,7 @@ def card(job, today, colour, background):
     badge = (f'<span style="display:inline-block;min-width:26px;padding:2px 6px;margin-right:8px;border-radius:6px;'
              f'background:{background};color:{colour};font-weight:700;font-size:14px;text-align:center">{f}</span>'
              if f is not None else '')
-    url = safe_url(job['url'])
+    url = link(job)
     title = escape(job['title'])
     title_html = (f'<a href="{escape(url)}" style="color:#1d4ed8;text-decoration:none;font-weight:600;font-size:16px">{title}</a>'
                   if url else f'<span style="font-weight:600;font-size:16px">{title}</span>')

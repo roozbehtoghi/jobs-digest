@@ -36,7 +36,7 @@
           <button id="job-prev" class="ghost" aria-label="Previous job" title="Previous job (K)">←</button>
           <button id="job-next" class="ghost" aria-label="Next job" title="Next job (J)">→</button>
         </span>
-        <a id="open-ad" class="btn" target="_blank" rel="noopener noreferrer">Open ad {{ icon('external') }}</a>
+        <a id="open-ad" class="btn" target="_blank" rel="noopener noreferrer"><span>Open ad</span> {{ icon('external') }}</a>
       </div>
       <div id="tailor-bar" role="status" hidden></div>
       <div id="job-content" aria-live="polite"></div>
@@ -58,11 +58,11 @@
   </div>
   {% set skill_names = {'eks':'EKS','kubernetes':'Kubernetes','terraform':'Terraform','terragrunt':'Terragrunt','aws':'AWS','argocd':'GitOps','security':'Security'} %}
   {% for j in entries %}
-  <template id="job-{{ j.id }}" data-link="{{ j.url }}">
+  <template id="job-{{ j.id }}" data-link="{{ j.employer_url or j.url }}"{% if j.employer_url %} data-direct{% endif %}>
     <article>
       <header class="job-head">{{ avatar(j.company) }}
         <div class="job-title"><h2>{{ j.title }}</h2>
-          <div class="job-meta"><b>{{ j.company }}</b> · {{ j.location or 'Location unspecified' }}{% if j.board %} · {{ j.board.split(':')[-1]|capitalize }}{% endif %}{% if j.date %} · Posted {{ j.date }}{% endif %}</div>
+          <div class="job-meta"><b>{{ j.company }}</b> · {{ j.location or 'Location unspecified' }}{% if j.board %} · {% set board = j.board.split(':')[-1]|capitalize %}{% if j.employer_url and j.url %}<a href="{{ j.url }}" target="_blank" rel="noopener noreferrer" title="The ad on the job board">{{ board }}</a>{% else %}{{ board }}{% endif %}{% endif %}{% if j.date %} · Posted {{ j.date }}{% endif %}</div>
         </div>
       </header>
       {% set pay = j.salary or j.ai.salary %}

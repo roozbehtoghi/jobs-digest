@@ -17,6 +17,7 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 
 import ai
 import attendance
+import employer
 import identity
 from identity import clean, company_name, key, norm as _norm
 import arbeitnow
@@ -30,7 +31,7 @@ ACTOR = 'centorprat~multi-job-board-scraper'
 TODAY = dt.datetime.now(dt.timezone.utc).date()
 APIFY_TIMEOUT = 900  # seconds per country run; a run that overruns keeps what it collected
 KEEP_UNSORTED_DAYS = 14
-ITEM_FIELDS = 'title,company,location,workplace,jobType,salary,postedAt,description,url,board,alsoOn,seniorityClass,applyUrl,applicationUrl,requisitionId,jobRequisitionId'
+ITEM_FIELDS = 'title,company,location,workplace,jobType,salary,postedAt,description,url,board,alsoOn,seniorityClass,companyWebsite,applyUrl,applicationUrl,requisitionId,jobRequisitionId'
 DASHBOARD = os.environ.get('DASHBOARD_URL', '')
 # Places outside the actor's country list that remote boards use as ad locations.
 OTHER_PLACES = ['apac', 'asia', 'asia pacific', 'latam', 'latin america', 'americas', 'north america', 'south america',
@@ -124,7 +125,7 @@ def screen(job, country, cfg, min_score, targets=None):
     return {'title': title, 'company': job.get('company') or 'Employer not stated',
             'location': job.get('location') or country, 'url': job.get('url') or job.get('jobUrl') or '',
             'req_id': job.get('requisitionId') or job.get('jobRequisitionId'),
-            'apply_url': job.get('applyUrl') or job.get('applicationUrl'), 'office_days': days,
+            'company_site': job.get('companyWebsite') or '', 'apply_url': job.get('applyUrl') or job.get('applicationUrl'), 'office_days': days,
             'date': (job.get('postedAt') or '')[:10], 'country': country, 'countries': list(targets), 'score': score,
             'reasons': reasons, 'flags': list(dict.fromkeys(flags)),
             'salary': salary_text(job.get('salary')), 'workplace': job.get('workplace') or '', 'job_type': job.get('jobType') or '',
@@ -434,7 +435,7 @@ def due(state, cfg, forced):
 def public(job):
     # The ad text lets the dashboard tailor a CV to the job later.
     return {k: job.get(k) for k in ('title', 'company', 'location', 'url', 'date', 'country', 'countries', 'score', 'reasons', 'flags', 'ai',
-                                    'salary', 'workplace', 'job_type', 'board', 'also_on')} | {'description': (job.get('description') or '')[:20_000]}
+                                    'salary', 'workplace', 'job_type', 'board', 'also_on', 'employer_url')} | {'description': (job.get('description') or '')[:20_000]}
 
 
 def now():
@@ -534,6 +535,7 @@ def collect(cfg, state, forced, token, or_key, balances, inbox):
     for job, _, _ in dropped:
         rejected[key(job)] = dict(job['_sig'], at=TODAY.isoformat())
     jobs = sorted(kept, key=rank)
+    link_employers(jobs)
     state.update(seen=seen, rejected=rejected, policy=policy)
     digest = {'at': now(), 'forced': forced, 'candidates': len(candidates), 'funnel': funnel,
               'jobs': [dict(public(j), found=TODAY.isoformat()) for j in jobs], 'notes': notes, 'errors': errors,
@@ -544,6 +546,14 @@ def collect(cfg, state, forced, token, or_key, balances, inbox):
             'to': cfg['email_to'] or os.environ['EMAIL_TO'],
             'identities': {key(j): j['_sig'] for j in jobs},
             'partial': bool(errors or partial or ai_exhausted or state['ai']['incomplete'])}, ai_exhausted
+
+
+def link_employers(jobs):
+    """A direct link is a bonus, so no problem here may stop a digest."""
+    try:
+        employer.add_links(jobs)
+    except Exception:
+        LOG.exception('Could not look for the employers\' own pages')
 
 
 def unsorted_jobs(bucket, digest):
@@ -597,6 +607,7 @@ def deliver(bucket, state, save, password):
         state.update(last_sent=TODAY.isoformat(), last_success_at=pending['sent_at'])
         save()  # A retry after this checkpoint only has to publish the dashboard.
     d['earlier'] = unsorted_jobs(bucket, d)
+    link_employers(d['earlier'])  # only those that were never looked up
     bucket.blob('digest.json').upload_from_string(json.dumps(d), content_type='application/json')
     try:
         archive_ads(bucket, d)

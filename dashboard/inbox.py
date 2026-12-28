@@ -31,6 +31,7 @@ def snapshot(job):
     item = {k: job.get(k) for k in ('title', 'company', 'location', 'board', 'date', 'salary',
                                     'workplace', 'flags', 'reasons', 'job_type')}
     item['url'] = config.safe_url(job.get('url'))
+    item['employer_url'] = config.safe_url(job.get('employer_url'))  # the employer's own page, if the worker found it
     item['ai'] = {k: v for k, v in (job.get('ai') or {}).items() if k != 'fit_score'}
     return item
 
