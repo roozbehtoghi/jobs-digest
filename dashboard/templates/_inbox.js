@@ -47,6 +47,7 @@
       const link = $('#open-ad');
       link.hidden = !template.dataset.link;
       link.href = template.dataset.link;
+      link.dataset.job = row.dataset.id;  // the browser extension remembers which job was opened
       $$('[data-move]').forEach(button => button.hidden = button.dataset.move === folder);
       const list = $('#job-list'), rect = row.getBoundingClientRect(), box = list.getBoundingClientRect();
       if (list.scrollWidth > list.clientWidth) {
@@ -212,6 +213,15 @@
         case 's': change(selected, 'saved'); break;
         case 'x': change(selected, 'passed'); break;
       }
+    });
+    // The browser extension saw an application go out and has already saved it.
+    document.addEventListener('job-applied', event => {
+      const row = rows.find(row => row.dataset.id === event.detail);
+      if (!row || row.dataset.status === 'applied') return;
+      row.dataset.status = 'applied';
+      filter(selected);
+      notice.className = 'confirmed';
+      notice.textContent = $('strong', row).textContent + ' · Applied';
     });
     filter(selected);
   })();

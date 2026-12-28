@@ -24,6 +24,7 @@ CV, LETTER, INDEX = 'applications/cv.json', 'applications/letter.json', 'applica
 MATCHES = 'applications/matches.json'  # {job id: compatibility result}, newest last
 LOG = logging.getLogger(__name__)
 ID = re.compile(r'[0-9a-f]{16}')
+ANSWERS = 'applications/answers.json'  # for application forms, see autofill.py
 CHATS = 'applications/chats.json'  # {job id: {'messages': [...]}}, last used at the end
 KEEP = 200
 KEEP_MATCHES = 200
@@ -331,7 +332,7 @@ def create(bucket_of, login_required, api_key):
             for item in load(bucket_of(), INDEX)[0].get('items', []):
                 remove(bucket_of(), path(item['id']))
         # Compatibility results and chats quote the CV.
-        names = {'cv': [CV, MATCHES, CHATS], 'letter': [LETTER], 'all': [CV, LETTER, INDEX, MATCHES, CHATS]}.get(what)
+        names = {'cv': [CV, MATCHES, CHATS], 'letter': [LETTER], 'all': [CV, LETTER, INDEX, MATCHES, CHATS, ANSWERS]}.get(what)
         if not names:
             abort(400)
         for name in names:
