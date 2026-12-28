@@ -51,6 +51,9 @@ class Bucket:
 
 class SortedJobsTests(unittest.TestCase):
     def setUp(self):
+        links = patch.object(main.employer, 'add_links')  # not on the network
+        links.start()
+        self.addCleanup(links.stop)
         self.bucket = Bucket()
         cfg = dict(config.DEFAULTS, ai_enabled=False, interval_days=1, countries=['DE'], boards={'DE': ['arbeitnow']})
         self.bucket.files['config.json'] = json.dumps(config.validate(cfg))

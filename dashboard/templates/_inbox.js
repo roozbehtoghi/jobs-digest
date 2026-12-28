@@ -47,6 +47,9 @@
       const link = $('#open-ad');
       link.hidden = !template.dataset.link;
       link.href = template.dataset.link;
+      const direct = 'direct' in template.dataset;
+      $('span', link).textContent = direct ? 'Apply at company' : 'Open ad';
+      link.title = direct ? 'The employer\'s own application page' : 'The ad on the job board';
       link.dataset.job = row.dataset.id;  // the browser extension remembers which job was opened
       $$('[data-move]').forEach(button => button.hidden = button.dataset.move === folder);
       const list = $('#job-list'), rect = row.getBoundingClientRect(), box = list.getBoundingClientRect();
@@ -76,11 +79,11 @@
         box.replaceChildren(p);
       };
       placeLink();
-      if (row.dataset.ad !== '1') return note('The job board only gave a short teaser. Press Open ad to read it all.');
+      if (row.dataset.ad !== '1') return note('The job board only gave a short teaser. Press ' + $('#open-ad span').textContent + ' to read it all.');
       note('Loading the ad…');
       const blocks = await loadAd(row);
       if (!box.isConnected) return;
-      if (!blocks || !blocks.length) return note('Could not load the ad text. Press Open ad to read it.');
+      if (!blocks || !blocks.length) return note('Could not load the ad text. Press ' + $('#open-ad span').textContent + ' to read it.');
       let list = null;
       box.replaceChildren();
       for (const block of blocks) {  // text only: an ad can never bring its own HTML into this page

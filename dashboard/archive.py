@@ -9,7 +9,7 @@ from google.api_core.exceptions import NotFound
 import config
 import inbox
 
-JOB = ['title', 'company', 'location', 'country', 'countries', 'board', 'also_on', 'date', 'found', 'workplace', 'job_type', 'salary', 'url',
+JOB = ['title', 'company', 'location', 'country', 'countries', 'board', 'also_on', 'date', 'found', 'workplace', 'job_type', 'salary', 'url', 'employer_url',
        'score', 'reasons', 'flags']
 AI = ['fit_score', 'seniority', 'employment', 'fully_remote', 'office_days_month', 'office_travel', 'country_ok', 'ad_language', 'other_language',
       'clearance', 'salary', 'summary', 'why', 'concerns']
