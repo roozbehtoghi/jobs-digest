@@ -99,13 +99,22 @@ def text(value, limit):
     return ' '.join(str(value or '').split())[:limit]
 
 
+def place(location):
+    """The city and country in a CV's location line. "Germany (Citizen)" names no city."""
+    names = {n.lower(): name for code, name in config.COUNTRIES.items() for n in (name, *config.COUNTRY_ALIASES.get(code, []))}
+    parts = [p.strip() for p in re.split(r'[,/|·]', re.sub(r'\([^)]*\)', ' ', location)) if p.strip()]
+    return (next((p for p in parts if p.lower() not in names and not re.search(r'\b(remote|citizen)\b', p, re.I)), ''),
+            next((names[p.lower()] for p in parts if p.lower() in names), ''))
+
+
 def person(profile, saved):
     """The standard answers, with the CV filling the gaps."""
     out = dict.fromkeys(STANDARD, '')
     if profile:
         first, _, last = cv_pdf.person(profile).partition(' ')
         contact = profile['contact']
-        out.update(first_name=first, last_name=last, email=contact['email'], phone=contact['phone'], city=contact['location'].split(',')[0])
+        city, country = place(contact['location'])
+        out.update(first_name=first, last_name=last, email=contact['email'], phone=contact['phone'], city=city, country=country)
         for link in contact['links']:
             kind = 'linkedin' if 'linkedin.com' in link else 'github' if 'github.com' in link else 'website'
             out[kind] = out[kind] or link
