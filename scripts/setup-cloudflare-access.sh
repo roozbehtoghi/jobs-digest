@@ -50,8 +50,9 @@ if [ -n "$IDP" ]; then cf -X PUT "$A/identity_providers/$IDP" --data "$IDP_BODY"
 else IDP=$(cf -X POST "$A/identity_providers" --data "$IDP_BODY" | ok | jq -r '.result.id'); fi
 
 echo "==> Access application for $GUARDED"
+# 730h, one month, is the longest Cloudflare allows. After that it asks Google again, usually without a click.
 APP_BODY=$(jq -n --arg host "$GUARDED" --arg idp "$IDP" '{name: "Jobs digest dashboard", domain: $host, type: "self_hosted",
-  session_duration: "24h", allowed_idps: [$idp], auto_redirect_to_identity: true, app_launcher_visible: false}')
+  session_duration: "730h", allowed_idps: [$idp], auto_redirect_to_identity: true, app_launcher_visible: false}')
 APP=$(cf "$A/apps" | ok | jq -r --arg a "$GUARDED" --arg b "$HOST" '[.result[] | select(.domain == $a or .domain == $b)][0].id // empty')
 if [ -n "$APP" ]; then RES=$(cf -X PUT "$A/apps/$APP" --data "$APP_BODY" | ok)
 else RES=$(cf -X POST "$A/apps" --data "$APP_BODY" | ok); APP=$(jq -r '.result.id' <<<"$RES"); fi

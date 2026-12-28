@@ -268,7 +268,7 @@ tests/             unit tests (run in CI before every deploy)
 **Dashboard security:**
 - **Google login (optional):** with Cloudflare Access set up, only allowed Google accounts get through, the app checks Cloudflare's signed token on every request, and the password is no longer asked for.
 - **Password:** only a salted scrypt hash is stored. To change it, re-run `setup-gcp.sh` with a new `DASHBOARD_PASSWORD_FILE`.
-- **Sessions:** last 12 hours.
+- **Sessions:** with a Google login you stay signed in for a month, the longest Cloudflare allows, and Google then usually lets you back in without a click. With a password, 12 hours after your last visit.
 - **Logins:** rate-limited.
 - **Forms:** every form carries a token so other sites can't submit them for you.
 

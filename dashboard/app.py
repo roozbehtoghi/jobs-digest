@@ -141,6 +141,11 @@ def login_required(view):
     return wrapper
 
 
+if access_on():
+    # Google login is checked on every request and decides how long someone stays signed in, so this session never ends
+    # first. 400 days is the longest a browser keeps a cookie, counted from the last visit.
+    app.config['PERMANENT_SESSION_LIFETIME'] = dt.timedelta(days=400)
+
 _jwks = None
 
 
