@@ -158,6 +158,16 @@ class SuggestTests(unittest.TestCase):
         for label, kind, options in no:
             self.assertEqual(autofill.agree(field('f', label, kind, options)), '', label)
 
+    def test_saved_pronouns_are_given_only_where_they_fit(self):
+        lever = ['He/him', 'She/her', 'They/them', 'Xe/xem', 'Use name only', 'Custom']
+        for saved, label, kind, options, want in (
+                ('they/them', 'What are your preferred pronouns?', 'choice', ['She/Her', 'He/Him', 'They/Them', 'Prefer not to say'], ['They/Them']),
+                ('she', 'Gender pronouns', 'choice', ['He/him/his', 'She/her/hers'], ['She/her/hers']), ('xe/xem', 'Pronouns', 'multi', lever, ['Xe/xem']),
+                ('he/they', 'Pronouns', 'multi', lever, ['He/him', 'They/them']), ('he/they', 'Pronouns', 'choice', lever, []), ('he/him', 'Pronouns', 'choice', ['He/They', 'She/her'], []),
+                ('she/her', 'Your pronouns', 'text', [], ['she/her']), ('', 'Pronouns', 'multi', lever, []), ('ze/zir', 'Pronouns', 'multi', lever, []),
+                ('he/him', 'Gender identity and pronouns', 'text', [], []), ('he/him', 'What is your gender?', 'choice', ['He/him'], [])):
+            self.assertEqual(autofill.pronouns(field('f', label, kind, options), saved), want, (saved, label))
+
     def test_long_texts_end_at_a_sentence(self):
         self.assertEqual(autofill.fit('One two. Three four. Five six seven.', 24), 'One two. Three four.')
         self.assertEqual(autofill.fit('No sentence end here at all', 10), '')
@@ -222,14 +232,15 @@ class WebTests(unittest.TestCase):
             from tests.test_applications import CV
             self.files['applications/cv.json'] = json.dumps({'profile': cv_tailor.split_cv(cv_tailor.Model('k', 'm'), CV, [])})
         import app
-        fields = json.dumps([field('f1', 'I agree to the privacy policy', 'tick', ['I agree']), field('f2', 'I certify that all is true', 'tick', ['Yes'])])
+        fields = json.dumps([field('f1', 'I agree to the privacy policy', 'tick', ['I agree']), field('f2', 'I certify that all is true', 'tick', ['Yes']), field('f3', 'Pronouns', 'choice', ['She/her', 'He/him'])])
         token = self.call('/app/autofill/data').get_json()['csrf']
         with patch.object(app, 'read_secret', return_value='key'):
             off = self.call('/app/autofill/suggest', csrf=token, fields=fields).get_json()
-            self.call('/app/autofill/answers', csrf=token, privacy='yes')
+            self.call('/app/autofill/answers', csrf=token, privacy='yes', pronouns='she/her')
             on = self.call('/app/autofill/suggest', csrf=token, fields=fields).get_json()
-        self.assertEqual((off['answers'], off['left']), ({}, {'f1': 'consent', 'f2': 'consent'}))
+        self.assertEqual((off['answers'], off['left']), ({}, {'f1': 'consent', 'f2': 'consent', 'f3': 'private'}))
         self.assertEqual((on['answers']['f1']['values'], on['answers']['f1']['basis'], on['left']), (['I agree'], 'agreed', {'f2': 'consent'}))
+        self.assertEqual(on['answers']['f3']['values'], ['She/her'])
 
     def test_the_extension_can_be_downloaded(self):
         got = self.call('/app/autofill/extension.zip')

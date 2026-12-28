@@ -28,7 +28,7 @@ Press **Open ad** in JobMaster, click through LinkedIn, Indeed or Arbeitnow to t
 ## What it will not do
 
 - **Guess.** Visa, pay, notice and relocation come from your saved answers only. "Have you ...?" is answered only if your CV shows it.
-- **Answer personal questions or tick declarations.** Gender, ethnicity, health and promises such as "everything is true" are always yours. Privacy notices too, unless you switch on *Always agree to privacy notices* in the settings.
+- **Answer personal questions or tick declarations.** Gender, ethnicity, health and promises such as "everything is true" are always yours. Pronouns too, unless you save yours in the settings. Privacy notices too, unless you switch on *Always agree to privacy notices* in the settings.
 - **Write for employers who don't want AI texts.** If the form asks for your own words, it says so and writes nothing.
 
 ## Privacy
