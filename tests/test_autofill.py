@@ -51,6 +51,11 @@ class SuggestTests(unittest.TestCase):
         self.checker = Model(audit or {'verdicts': []})
         return autofill.suggest(self.writer, self.checker, self.profile, autofill.person(self.profile, saved or {}), list(memory), job, fields)
 
+    def test_a_country_is_not_a_city(self):
+        for line, found in (('Germany (Citizen)', ('', 'Germany')), ('Berlin, Germany', ('Berlin', 'Germany')), ('Berlin', ('Berlin', '')), ('Köln, Deutschland', ('Köln', 'Germany')),
+                            ('Remote, UK', ('', 'United Kingdom')), ('', ('', ''))):
+            self.assertEqual(autofill.place(line), found, line)
+
     def test_details_come_from_the_cv_and_saved_answers_win(self):
         me = autofill.person(self.profile, {'city': 'Hamburg', 'notice': '3 months', 'phone': '', 'odd': 'x'})
         self.assertEqual((me['first_name'], me['last_name'], me['email'], me['city']), ('Alex', 'Example', 'alex@example.com', 'Hamburg'))

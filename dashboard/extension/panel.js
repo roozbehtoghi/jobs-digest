@@ -170,9 +170,11 @@ async function fill({tailor: first = false} = {}) {
     const own = (await chrome.storage.local.get('cv')).cv, app = application ? await get('applications/' + application) : null;
     const letter = app?.draft?.letter.paragraphs.length ? letterText(app) : '';
     const details = {...me, full_name: [me.first_name, me.last_name].filter(Boolean).join(' '), preferred_name: me.preferred_name || me.first_name, location: me.city, phone_country: me.country, letter_text: letter};
-    const kept = f => f.value && f.kind !== 'phone_country', plain = fields.filter(f => f.type !== 'file' && details[f.kind] && !kept(f));
+    // Without a city, the country answers "Location", but not a question that asks for the city.
+    const noCity = f => f.kind === 'location' && !me.city, detail = f => noCity(f) && !/city|town/i.test(f.label) ? me.country : details[f.kind];
+    const kept = f => f.value && f.kind !== 'phone_country', plain = fields.filter(f => f.type !== 'file' && detail(f) && !kept(f));
     const open = fields.filter(f => f.type !== 'file' && !kept(f) && !plain.includes(f) && !(f.kind in details));
-    const rows = new Map(fields.map(f => [f.id, {...f, state: kept(f) ? 'done' : f.required ? 'need' : 'skip', why: kept(f) ? 'Was already filled in.' : ''}]));
+    const rows = new Map(fields.map(f => [f.id, {...f, state: kept(f) ? 'done' : f.required ? 'need' : 'skip', why: kept(f) ? 'Was already filled in.' : noCity(f) ? 'Add your city once in the settings.' : ''}]));
     const set = (id, change) => Object.assign(rows.get(id), change);
 
     step(at + 1);
@@ -184,8 +186,8 @@ async function fill({tailor: first = false} = {}) {
       if (file && await run('attach', f.id, file.name, file.data)) set(f.id, {state: 'done', why: file.name});
       else if (f.required) set(f.id, {why: which === 'cv' ? 'Attach your CV here.' : 'Attach a file here.'});
     }
-    const failed = new Set(await run('fill', plain.map(f => ({id: f.id, values: [details[f.kind]], near: f.kind === 'location' ? me.country : '', state: f.kind === 'letter_text' ? 'check' : 'done'}))));
-    for (const f of plain) set(f.id, failed.has(f.id) ? {state: 'need', why: `Could not enter "${details[f.kind].slice(0, 60)}".`} : {state: f.kind === 'letter_text' ? 'check' : 'done', why: f.kind === 'letter_text' ? 'Your tailored letter.' : 'Your details'});
+    const failed = new Set(await run('fill', plain.map(f => ({id: f.id, values: [detail(f)], near: f.kind === 'location' ? me.country : '', state: f.kind === 'letter_text' || noCity(f) ? 'check' : 'done'}))));
+    for (const f of plain) set(f.id, failed.has(f.id) ? {state: 'need', why: `Could not enter "${detail(f).slice(0, 60)}".`} : noCity(f) ? {state: 'check', why: 'Only your country is known. Add your city once in the settings.'} : {state: f.kind === 'letter_text' ? 'check' : 'done', why: f.kind === 'letter_text' ? 'Your tailored letter.' : 'Your details'});
 
     step(at + 2);
     const reply = await asking, answers = reply.answers || {}, left = reply.left || {};
