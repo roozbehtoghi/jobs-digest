@@ -23,10 +23,16 @@ const run = async (method, ...args) => (await chrome.scripting.executeScript({ta
   func: (m, a) => globalThis.jobmaster[m](...a), args: [method, args]}))[0].result;
 
 async function look(tabId) {
-  const everywhere = {tabId, allFrames: true}, ask = () => chrome.scripting.executeScript({target: everywhere, func: () => globalThis.jobmaster?.status()});
-  let found = await ask();
+  let target = {tabId, allFrames: true}, found;
+  const ask = () => chrome.scripting.executeScript({target, func: () => globalThis.jobmaster?.status()});
+  try { found = await ask(); } catch (error) {  // a form embedded in a company's own page, which the extension may not read
+    const frame = (await session.get('frame:' + tabId))['frame:' + tabId];
+    if (!frame) throw error;
+    target = {tabId, frameIds: [frame]};
+    found = await ask();
+  }
   if (found.some(f => !f.result)) {  // the tab was open before the extension, or it is a company's own career page
-    await chrome.scripting.executeScript({target: everywhere, files: ['content.js']});
+    await chrome.scripting.executeScript({target, files: ['content.js']});
     found = await ask();
   }
   const pages = found.filter(f => f.result), top = pages.find(f => f.frameId === 0)?.result;
@@ -330,7 +336,7 @@ async function refresh() {
     }
     if (mine !== round) return;
     if (here?.jobmaster) return show(message('✓', 'JobMaster is connected', 'Press Open ad on a job and click through to the application form. Then press "Fill with JobMaster" there.', button('My answers', () => chrome.runtime.openOptionsPage(), 'wide')));
-    if (here) found = await look(tabId).catch(() => null);
+    found = await look(tabId).catch(() => null);
     if (mine !== round) return;
     if (!found) { now = {tab: tabId}; return show(message('↗', 'Open an application form', 'Works on Greenhouse, Lever and Ashby. On a company\'s own career page, click the JobMaster icon there and it will try its best.')); }
     const before = results.get(tabId);

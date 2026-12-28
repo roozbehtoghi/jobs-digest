@@ -187,12 +187,14 @@
       field.kind = kindOf(field);
       field.value = valueOf(field);
       if (field.nameless && !field.kind && !field.required) continue;  // nobody can tell what it asks for
-      if (field.type === 'combo' && !field.kind && !field.value) {
+      if (field.type === 'combo' && (!field.kind || field.kind === 'location') && !field.value) {
         const list = await openList(field.el);
         await until(() => !/loading/i.test(listOf(field.el)?.innerText || ''), 1500);
         field.options = optionsIn(listOf(field.el)).map(option => tidy(option.innerText)).filter(text => !/^no (options|results)/i.test(text));
         field.many = !!list?.matches('[aria-multiselectable=true]') || !!comboBox(field.el).querySelector('[class*=value-container--is-multi]');
         await closeList(field.el);
+        // A fixed list of places is not a search for a city. Often it is simply every country.
+        if (field.options.length) field.kind = ['Germany', 'France', 'India'].every(name => field.options.includes(name)) && field.kind ? 'country' : '';
       }
       fields.set(id, field);
       out.push({id, label: field.label, help: field.help, required: field.required, value: field.value, kind: field.kind, options: field.options, max: field.max,

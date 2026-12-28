@@ -23,14 +23,14 @@ chrome.tabs.onCreated.addListener(async tab => {
   const job = opening && opening.tab === tab.openerTabId && Date.now() - opening.at < 8000 ? opening.job : await read('job:' + tab.openerTabId);
   if (job) await session.set({['job:' + tab.id]: job});
 });
-chrome.tabs.onRemoved.addListener(id => session.remove(['job:' + id, 'go:' + id, 'open:' + id, 'filled:' + id]));
+chrome.tabs.onRemoved.addListener(id => session.remove(['job:' + id, 'go:' + id, 'frame:' + id, 'open:' + id, 'filled:' + id]));
 
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== chrome.runtime.id || !sender.tab) return;
   const tab = sender.tab.id;
   if (message.type === 'open') {
     chrome.sidePanel.open({tabId: tab});  // must come first: it only works straight after the click
-    session.set({['go:' + tab]: Date.now()});
+    session.set({['frame:' + tab]: sender.frameId, ['go:' + tab]: Date.now()});
   } else if (message.type === 'opening') {
     session.set({opening: {job: String(message.job), tab, at: Date.now()}});
   } else if (message.type === 'sent') sent(tab);
