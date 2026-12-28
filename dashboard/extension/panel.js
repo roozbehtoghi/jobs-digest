@@ -12,9 +12,10 @@ const session = chrome.storage.session;
 const flat = text => (text || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 let data = null;      // what JobMaster knows: details, jobs, finished applications
-let now = null;       // {tab, frame, page, job, sure}
+let now = null;       // {tab, frame, page, job, sure}. frame is null if the page can't be read
 let round = 0;        // a newer look at the page cancels an older one
 const results = new Map();  // tab id -> what was filled in there
+const ads = new Map();      // page key -> the ad found or pasted there: {title, company, location, text}
 let working = false, timer;
 
 // ---------- the page ----------
@@ -31,11 +32,11 @@ async function look(tabId) {
     target = {tabId, frameIds: [frame]};
     found = await ask();
   }
-  if (found.some(f => !f.result)) {  // the tab was open before the extension, or it is a company's own career page
+  if (found.some(f => !f.result?.key)) {  // the tab was open before the extension or its last update, or it is a company's own career page
     await chrome.scripting.executeScript({target, files: ['content.js']});
     found = await ask();
   }
-  const pages = found.filter(f => f.result), top = pages.find(f => f.frameId === 0)?.result;
+  const pages = found.filter(f => f.result?.key), top = pages.find(f => f.frameId === 0)?.result;
   const best = pages.filter(f => f.result.form).sort((a, b) => b.result.count - a.result.count)[0] || pages.find(f => f.result.sent) || pages.find(f => f.result.formUrl) || pages[0];
   if (!best) return null;
   // An embedded form often lacks the job's name, which is then on the page around it.
@@ -52,16 +53,23 @@ function alike(a, b) {
   x.forEach(word => y.has(word) && both++);
   return 2 * both / (x.size + y.size);
 }
+// Jobs from the list, then the ones tailored to an ad from somewhere else.
+const allJobs = () => [...data.jobs, ...(data.others || []).map(app => ({...app, id: 'app:' + app.id, application: app.id, has_ad: true, own: true, folder: ''}))];
+const POSTING = /^(greenhouse|lever|ashby):/;
 function match(job, page) {
   const name = flat(job.company), names = [page.company, page.slug].map(flat).filter(n => n.length > 2);
   const company = name.length > 2 && names.some(n => n.includes(name) || name.includes(n)) ? 1 : alike(job.company, page.company);
   return 0.45 * company + 0.55 * alike(job.title, page.title);
 }
 async function findJob(tabId, page) {
-  const chosen = (await session.get('job:' + tabId))['job:' + tabId], ranked = data.jobs.map(job => [match(job, page), job]).sort((a, b) => b[0] - a[0]);
-  const opened = data.jobs.find(job => job.id === chosen), best = ranked[0];
-  if (opened && (match(opened, page) >= 0.4 || !page.title)) return {job: opened, sure: true};
-  if (best && best[0] >= 0.78) return {job: best[1], sure: true};
+  // Another posting on the same portal is another job, however similar it sounds.
+  const jobs = allJobs().filter(job => !(job.own && job.page !== page.key && POSTING.test(job.page) && POSTING.test(page.key))), [chosen, said] = await Promise.all(['job:', 'said:'].map(async key => (await session.get(key + tabId))[key + tabId]));
+  if (said && page.key && said.key === page.key) return {job: jobs.find(job => job.id === said.job) || null, sure: true};
+  const opened = jobs.find(job => job.id === chosen), same = page.key && jobs.find(job => job.page === page.key);
+  if (opened && !same && (!page.title || alike(opened.title, page.title) >= 0.5)) return {job: opened, sure: true};
+  if (same) return {job: same, sure: true};
+  const best = jobs.map(job => [match(job, page), job]).sort((a, b) => b[0] - a[0])[0];
+  if (best && best[0] >= 0.78 && !best[1].own && alike(best[1].title, page.title) > 0.95) return {job: best[1], sure: true};
   if (opened) return {job: opened, sure: false};
   return best && best[0] >= 0.6 ? {job: best[1], sure: false} : {job: null, sure: true};
 }
@@ -97,19 +105,25 @@ function connectCard(origin) {
 }
 
 function jobCard() {
-  const {job, page, sure} = now, card = h('section', {className: 'card job'});
-  card.append(h('div', {className: 'top'}, h('span', {className: 'muted small', textContent: job ? job.company : page.company || 'Not in your JobMaster'}), button(job && !sure ? 'Is this the right job?' : 'Change', () => picker(card), 'link small')),
-    h('h2', {textContent: job ? job.title : page.title || 'This job'}));
+  const {job, page} = now, card = h('section', {className: 'card job'});
+  card.append(h('div', {className: 'top'}, h('span', {className: 'muted small', textContent: job ? job.company : page.company || 'Not in your list'}), button('Change', () => picker(card), 'link small')),
+    h('h2', {textContent: job ? job.title : page.title || (now.frame === null ? 'Tailor to any job' : 'This job')}));
   return card;
+}
+async function choose(job) {
+  await (job ? session.set({['job:' + now.tab]: job.id}) : session.remove('job:' + now.tab));
+  await session.set({['said:' + now.tab]: {key: now.page.key, job: job?.id || ''}});
+  Object.assign(now, {job, sure: true});
+  results.delete(now.tab);
+  ready();
 }
 function picker(card) {
   if (card.querySelector('.picker')) return card.querySelector('.pick').remove();
   const list = h('div', {className: 'picker'}), search = h('input', {type: 'search', placeholder: 'Search your jobs'});
   search.setAttribute('aria-label', 'Search your jobs');
-  const choose = async job => { await (job ? session.set({['job:' + now.tab]: job.id}) : session.remove('job:' + now.tab)); Object.assign(now, {job, sure: true}); results.delete(now.tab); ready(); };
-  const draw = () => list.replaceChildren(...data.jobs.filter(job => (job.title + ' ' + job.company).toLowerCase().includes(search.value.toLowerCase())).map(job => [search.value ? 0 : match(job, now.page), job])
+  const draw = () => list.replaceChildren(...allJobs().filter(job => (job.title + ' ' + job.company).toLowerCase().includes(search.value.toLowerCase())).map(job => [search.value ? 0 : match(job, now.page), job])
     .sort((a, b) => b[0] - a[0]).slice(0, 25).map(([, job]) => h('button', {type: 'button', onclick: () => choose(job)}, h('b', {textContent: job.title}), h('span', {className: 'muted', textContent: job.company}))),
-    h('button', {type: 'button', textContent: 'It is not in my JobMaster', onclick: () => choose(null)}));
+    h('button', {type: 'button', textContent: 'It is not in this list', onclick: () => choose(null)}));
   search.oninput = draw;
   draw();
   card.append(h('div', {className: 'pick', style: 'margin-top:12px'}, search, list));
@@ -122,20 +136,49 @@ function updateNote() {
   return h('p', {className: 'muted small', style: 'text-align:center'}, `Version ${data.extension} of this extension is out. `, button('Get it', async () => chrome.tabs.create({url: await base() + '/app#applications'}), 'link'));
 }
 
-async function ready() {
-  const {job, page} = now, card = jobCard(), own = (await chrome.storage.local.get('cv')).cv, tailored = job?.application;
-  if (tailored) card.append(h('div', {className: 'files'}, ...['Tailored CV', 'Cover letter'].map(name => h('div', {className: 'file'}, h('span', {textContent: '📄'}), h('b', {textContent: name}), h('span', {className: 'muted', textContent: 'ready'})))));
-  const actions = h('div', {className: 'stack', style: 'margin-top:14px'});
-  if (tailored) actions.append(button('Fill in this form', () => fill(), 'primary wide'));
+const pageAd = () => ads.get(now.page.key) || {title: now.page.title, company: now.page.company, location: now.page.location || '', text: ''};
+const canTailor = () => now.job?.has_ad || pageAd().text.trim().length >= 200 && (now.job || pageAd().title.trim());
+
+// The ad to tailor to: found on the page, or pasted.
+function adBox(changed) {
+  const {job, page} = now, ad = pageAd(), found = canTailor(), box = h('div', {className: 'ad'});
+  const keep = (key, value) => { ads.set(page.key, Object.assign(ad, {[key]: value})); if (!job) page[key] = ad[key]; changed(); };
+  const input = (key, name) => { const el = h('input', {value: ad[key], placeholder: name, maxLength: 200, oninput: () => keep(key, el.value)}); el.setAttribute('aria-label', name); return el; };
+  const area = h('textarea', {value: ad.text, rows: 8, placeholder: 'Paste the whole job ad here', oninput: () => keep('text', area.value)});
+  area.setAttribute('aria-label', 'Job ad');
+  const edit = h('div', {className: 'stack', hidden: found}, !job && input('title', 'Job title'), !job && input('company', 'Company'), area);
+  box.append(found ? h('div', {className: 'file'}, h('span', {textContent: '📋'}), h('b', {textContent: 'Job ad'}), h('span', {className: 'muted', textContent: `${ad.text.trim().split(/\s+/).length} words`}),
+    button('Check', () => { edit.hidden = !edit.hidden; }, 'link')) : h('p', {className: 'small', textContent: ad.text ? 'Add the job title.' : 'The full ad was not found here. Copy it from the posting and paste it below.'}), edit);
+  return box;
+}
+
+function ready() {
+  const {job, page, sure} = now, card = jobCard(), tailored = job?.application, actions = h('div', {className: 'stack', style: 'margin-top:14px'});
+  if (tailored) card.append(h('div', {className: 'files'}, ...[['cv', 'Tailored CV'], ['letter', 'Cover letter']].map(([which, name]) => h('div', {className: 'file'}, h('span', {textContent: '📄'}), h('b', {textContent: name}),
+    button('Open', () => openPdf(tailored, which), 'link'), button('Download', () => openPdf(tailored, which, '?download'), 'link')))));
+  if (tailored) { if (page.form) actions.append(button('Fill in this form', () => fill(), 'primary wide')); }
+  else if (!data.has_cv) actions.append(h('p', {className: 'small', textContent: 'Upload your CV in JobMaster once. Every job is then tailored from it.'}), button('Upload my CV', async () => chrome.tabs.create({url: await base() + '/app#applications'}), 'primary wide'));
   else {
-    const enough = job?.has_ad || page.ad?.length > 400;
-    if (enough) actions.append(button('Tailor my CV, then fill', () => fill({tailor: true}), 'primary wide'));
-    actions.append(button(own ? 'Fill with my own CV' : 'Fill without a CV', () => fill(), enough ? 'wide' : 'primary wide'),
-      h('p', {className: 'muted small', textContent: (enough ? 'Tailoring takes about a minute and a few cents. ' : 'There is no full ad to tailor to. ') + (own ? `Your own CV: ${own.name}` : 'You can also add your own CV as a PDF in the settings.')}));
+    const go = button(page.form ? 'Tailor CV and letter, then fill' : 'Tailor CV and letter', () => page.form ? fill({tailor: true}) : tailorOnly(), 'primary wide'), check = () => { go.disabled = !canTailor(); };
+    if (!job?.has_ad) card.append(adBox(check));
+    check();
+    actions.append(go);
+    if (page.form) actions.append(button('Fill with my CV as it is', () => fill(), 'wide'));
   }
+  if (!page.form && page.formUrl) actions.append(button('Go to the application form', openForm, tailored ? 'primary wide' : 'wide'));
+  if (!tailored && data.has_cv) actions.append(h('p', {className: 'muted small', textContent: 'Tailoring takes about half a minute and a few cents.'}));
   card.append(actions);
-  show(job?.folder === 'applied' && h('div', {className: 'note', textContent: 'You already applied to this job, according to your JobMaster.'}), card,
-    h('p', {className: 'muted small', style: 'text-align:center', textContent: 'Your application only goes out when you press Submit yourself.'}), updateNote());
+  const hint = now.frame === null ? tailored ? 'Download both and attach them to your application.' : 'This page can\'t be read. Click the JobMaster icon on it to try again, or paste the ad here.' : !page.form && !page.formUrl ? 'No application form on this page yet. The panel notices it by itself.' : page.form ? 'Your application only goes out when you press Submit yourself.' : '';
+  show(job && !sure && h('div', {className: 'note'}, h('div', {textContent: `This page says "${page.title}"${page.company ? ', ' + page.company : ''}. Is it this job from your list?`}),
+      h('div', {className: 'tools'}, button('Yes', () => choose(job), 'link'), button('No, another job', () => choose(null), 'link'))),
+    job?.folder === 'applied' && h('div', {className: 'note', textContent: 'You already applied to this job, according to your JobMaster.'}), card,
+    hint && h('p', {className: 'muted small', style: 'text-align:center', textContent: hint}), updateNote());
+  if (now.frame !== null && !page.form && !page.formUrl) waitForForm();
+}
+const openPdf = async (application, which, query = '') => chrome.tabs.create({url: `${await base()}/app/applications/${application}/${which}.pdf${query}`});
+async function openForm() {
+  await session.set({['go:' + now.tab]: Date.now()});
+  chrome.tabs.update(now.tab, {url: now.page.formUrl}).catch(() => {});
 }
 
 // ---------- filling ----------
@@ -146,25 +189,39 @@ function progress(names) {
   return index => rows.forEach((row, i) => { row.className = i < index ? 'ok' : i === index ? 'on' : ''; row.firstChild.textContent = i < index ? '✓' : ''; });
 }
 
+const TAILORING = ['Tailoring your CV and letter', 'Checking every line against your CV'];
 async function tailor(step) {
-  const {job, page} = now, form = job ? {job: job.id} : {title: page.title, company: page.company};
-  if (!job?.has_ad) form.ad = page.ad;
+  const {tab, job, page} = now, ad = pageAd(), form = job ? {job: job.id} : {title: ad.title, company: ad.company, page: page.key};
+  if (!job?.has_ad) form.ad = ad.text;
   const {id} = await post('applications/new', form);
   await post(`applications/${id}/write`);
   step(1);
   await post(`applications/${id}/check`);
   data = await load();
-  if (job) now.job = data.jobs.find(j => j.id === job.id) || job;
+  now.job = allJobs().find(j => j.application === id) || job;
+  if (now.frame === null) ads.delete(page.key);  // pasted, and used
+  if (!job && now.job) await session.set({['job:' + tab]: now.job.id, ...(page.key ? {['said:' + tab]: {key: page.key, job: now.job.id}} : {})});
   return id;
 }
 
+async function tailorOnly() {
+  if (working) return;
+  working = true;
+  const mine = now, step = progress(TAILORING);
+  let error;
+  try { step(0); await tailor(step); } catch (e) { error = e; }
+  working = false;
+  if (now !== mine) refresh();
+  else error ? problem(error) : ready();
+}
+
 const letterText = app => [app.greeting, ...app.draft.letter.paragraphs.map(lines => lines.map(line => line.text).join(' ')), 'Kind regards,\n' + app.name].join('\n\n');
-const jobForm = () => ({job: now.job?.id || '', title: now.page.title, company: now.page.company, location: now.page.location || '', ad: now.job?.has_ad ? '' : now.page.ad || ''});
+const jobForm = () => ({job: now.job?.own ? '' : now.job?.id || '', application: now.job?.own ? now.job.application : '', title: now.page.title, company: now.page.company, location: now.page.location || pageAd().location, ad: now.job?.has_ad ? '' : pageAd().text});
 
 async function fill({tailor: first = false} = {}) {
   if (working) return;
   working = true;
-  const mine = now, names = [...(first ? ['Tailoring your CV and letter', 'Checking every line against your CV'] : []), 'Reading the questions', 'Attaching your files and details', 'Answering the other questions'];
+  const mine = now, names = [...(first ? TAILORING : []), 'Reading the questions', 'Attaching your files and details', 'Answering the other questions'];
   const step = progress(names), at = names.length - 3;
   try {
     step(0);
@@ -173,7 +230,7 @@ async function fill({tailor: first = false} = {}) {
     await run('style');
     const fields = await run('scan'), me = data.me;
     if (!fields.length) throw new Error('No form was found on this page.');
-    const own = (await chrome.storage.local.get('cv')).cv, app = application ? await get('applications/' + application) : null;
+    const app = application ? await get('applications/' + application) : null;
     const letter = app?.draft?.letter.paragraphs.length ? letterText(app) : '';
     const details = {...me, full_name: [me.first_name, me.last_name].filter(Boolean).join(' '), preferred_name: me.preferred_name || me.first_name, location: me.city, phone_country: me.country, letter_text: letter};
     // Without a city, the country answers "Location", but not a question that asks for the city.
@@ -188,7 +245,7 @@ async function fill({tailor: first = false} = {}) {
     const asking = open.length ? post('autofill/suggest', {...jobForm(), fields: JSON.stringify(open)}).catch(error => ({error})) : Promise.resolve({answers: {}, left: {}});
     for (const f of fields.filter(f => f.type === 'file' && !f.value)) {
       const which = {cv_file: 'cv', letter_file: 'letter'}[f.kind];
-      const file = !which ? null : application && (which === 'cv' || letter) ? await pdf(application, which) : which === 'cv' ? own : null;
+      const file = !which ? null : application && (which === 'cv' || letter) ? await pdf(application, which) : which === 'cv' && data.has_cv ? await pdf('', 'cv').catch(() => null) : null;
       if (file && await run('attach', f.id, file.name, file.data)) set(f.id, {state: 'done', why: file.name});
       else if (f.required) set(f.id, {why: which === 'cv' ? 'Attach your CV here.' : 'Attach a file here.'});
     }
@@ -210,7 +267,7 @@ async function fill({tailor: first = false} = {}) {
     for (const row of rows.values()) if (row.state === 'need') run('setState', row.id, 'need');
     const result = {rows: [...rows.values()], error: reply.error?.message || '', ownWords: !!reply.own_words, cost: reply.cost || 0, page: mine.page};
     results.set(mine.tab, result);
-    if (now.job) await session.set({['filled:' + mine.tab]: now.job.id});
+    await (now.job && !now.job.own ? session.set({['filled:' + mine.tab]: now.job.id}) : session.remove('filled:' + mine.tab));
     if (now.tab === mine.tab) done();
   } catch (error) {
     results.delete(mine.tab);
@@ -338,21 +395,24 @@ async function refresh() {
     if (here?.jobmaster) return show(message('✓', 'JobMaster is connected', 'Press Open ad on a job and click through to the application form. Then press "Fill with JobMaster" there.', button('My answers', () => chrome.runtime.openOptionsPage(), 'wide')));
     found = await look(tabId).catch(() => null);
     if (mine !== round) return;
-    if (!found) { now = {tab: tabId}; return show(message('↗', 'Open an application form', 'Works on Greenhouse, Lever and Ashby. On a company\'s own career page, click the JobMaster icon there and it will try its best.')); }
-    const before = results.get(tabId);
-    now = {tab: tabId, ...found, ...await findJob(tabId, found.page)};
+    found ||= {frame: null, page: {title: '', company: '', key: ''}};
+    const {page} = found, ad = !found.page.sent && found.frame !== null && !ads.has(page.key) && await chrome.scripting.executeScript({target: {tabId, frameIds: [found.frame]}, func: () => globalThis.jobmaster.ad()}).then(got => got[0].result, () => null);
+    if (mine !== round) return;
+    if (ad) ads.set(page.key, {...ad, title: ad.title || page.title, company: ad.company || page.company, location: ad.location || page.location});
+    if (ads.has(page.key)) Object.assign(page, {title: ads.get(page.key).title, company: ads.get(page.key).company});
+    const before = results.get(tabId), which = await findJob(tabId, page);
+    if (mine !== round) return;
+    now = {tab: tabId, ...found, ...which};
+    if (found.frame === null) return ready();
     const [state, go] = await Promise.all(['sent:', 'go:'].map(async key => (await session.get(key + tabId))[key + tabId]));
     if (mine !== round) return;
     if (found.page.sent) return sent(state || {job: ''});
     if (!found.page.form && found.page.formUrl) {
       const open = () => chrome.tabs.update(tabId, {url: found.page.formUrl}).catch(() => {});
       if (go && Date.now() - go < 15000) return open();
-      return show(jobCard(), h('div', {className: 'card stack'}, button('Go to the application form', async () => { await session.set({['go:' + tabId]: Date.now()}); open(); }, 'primary wide')));
+      return ready();
     }
-    if (!found.page.form) {
-      show(message('↗', 'No form on this page yet', 'Press Apply on the page first. The panel notices the form by itself.'));
-      return waitForForm();
-    }
+    if (!found.page.form) return ready();
     if (before && Object.keys(await run('values') || {}).length) return done();
     results.delete(tabId);
     if (go) await session.remove('go:' + tabId);

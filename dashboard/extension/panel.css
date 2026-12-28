@@ -7,7 +7,7 @@ main{display:grid;gap:12px;padding:2px 14px 28px}
 .state{text-align:center;padding:30px 18px}.state .art{width:62px;height:62px;margin:0 auto 14px;border-radius:19px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);font-size:28px}
 .state h2{font-size:17px;margin-bottom:6px}.state p+button,.state p+.stack{margin-top:16px}.state p{max-width:34ch;margin-inline:auto}
 .art.ok{background:var(--ok-soft);color:var(--ok);animation:pop .5s cubic-bezier(.2,1.6,.4,1)}@keyframes pop{from{transform:scale(.4);opacity:0}}
-.files{display:grid;gap:7px;margin-top:12px}.file{display:flex;gap:9px;align-items:center;padding:9px 11px;border-radius:10px;background:var(--soft);font-size:13px}.file b{font-weight:600}.file span:last-child{margin-left:auto}
+.files{display:grid;gap:7px;margin-top:12px}.file{display:flex;gap:9px;align-items:center;padding:9px 11px;border-radius:10px;background:var(--soft);font-size:13px}.file b{font-weight:600}.file b{margin-right:auto}
 .steps{list-style:none;margin:0;padding:0;display:grid;gap:11px}.steps li{display:flex;gap:10px;align-items:center;color:var(--muted)}.steps li.on{color:var(--text);font-weight:600}.steps li.ok{color:var(--text)}
 .dot{width:20px;height:20px;flex:none;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-size:12px;color:#fff}
 .on .dot{border-color:var(--accent);border-right-color:transparent;animation:spin .8s linear infinite}.ok .dot{background:#22a06b;border-color:#22a06b}@keyframes spin{to{transform:rotate(1turn)}}
@@ -22,3 +22,4 @@ main{display:grid;gap:12px;padding:2px 14px 28px}
 details>summary{cursor:pointer;font-size:12.8px;font-weight:650;color:var(--muted);padding:4px 2px}details[open]>summary{margin-bottom:7px}details .group{margin:0}
 .picker{display:grid;gap:6px;max-height:300px;overflow:auto;margin-top:9px}.picker button{text-align:left;font-weight:500;font-size:13px}.picker b{display:block}
 .last{position:sticky;bottom:10px;text-align:center;padding:12px;border-radius:13px;background:var(--text);color:var(--bg);font-size:13.3px;font-weight:600;box-shadow:0 8px 24px #0003}
+.ad{display:grid;gap:9px;margin-top:12px}.ad textarea{font-size:12.8px;line-height:1.45;resize:vertical}.note .tools{margin-top:6px}.note .link{color:inherit;text-decoration:underline}

@@ -1,7 +1,7 @@
 // The form engine. Runs inside the application page (and inside its frames), reads the questions and fills in answers.
 // It never presses Submit. The side panel calls these functions through chrome.scripting.
 (() => {
-  if (globalThis.jobmaster) return;
+  if (globalThis.jobmaster?.ad) return;  // an older version is replaced
 
   const sleep = ms => new Promise(done => setTimeout(done, ms));
   const tidy = text => (text || '').replace(/\s+/g, ' ').trim();
@@ -360,9 +360,85 @@
     if (portal === 'Greenhouse' && (m = doc.match(/^Job Application for (.+) at (.+)$/))) [, title, company] = m;
     if (portal === 'Lever') { if ((m = doc.match(/^(.+?) [-–] (.+)$/))) [, company, title] = m; title = tidy(document.querySelector('.posting-headline h2, .posting-header h2')?.innerText) || title; }
     if (portal === 'Ashby' && (m = doc.match(/^(.+) @ (.+)$/))) [, title, company] = m;
+    if (!portal) title = title.replace(/\s*[-–|:]\s*(application|apply( now)?|bewerbung|jetzt bewerben)$/i, '');
     const slug = portal === 'Greenhouse' ? (new URLSearchParams(location.search).get('for') || location.pathname.split('/')[1]) : portal ? location.pathname.split('/')[1] : host.replace(/^(www|careers|jobs)\./, '').split('.')[0];
     const place = tidy(document.querySelector('.job__location, .posting-headline .location, .posting-categories .location')?.innerText);
-    return {title: title.slice(0, 200), company: company.slice(0, 200), location: place.slice(0, 200), slug: decodeURIComponent(slug || '')};
+    return {title: title.slice(0, 200), company: company.slice(0, 200), location: place.slice(0, 200), slug: decodeURIComponent(slug || ''), key: pageKey()};
+  }
+
+  const UUID = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/;
+  const ghId = () => { const q = new URLSearchParams(location.search); return q.get('token') || q.get('gh_jid') || (portal === 'Greenhouse' && location.pathname.match(/\/jobs\/(\d+)/)?.[1]) || ''; };
+  // The same for the ad and the form of one job, wherever they are shown.
+  function pageKey() {
+    const q = new URLSearchParams(location.search), id = portal === 'Lever' || portal === 'Ashby' ? location.pathname.match(UUID)?.[0] : portal ? '' : q.get('ashby_jid');
+    if (id) return (portal || 'Ashby').toLowerCase() + ':' + id;
+    if (/^\d+$/.test(ghId())) return 'greenhouse:' + ghId();
+    for (const name of [...q.keys()]) if (/^(utm_|gh_|ref|src|source|lever-)/i.test(name)) q.delete(name);
+    return (host + location.pathname.replace(/\/$/, '') + (q.size ? '?' + q : '')).slice(0, 300);
+  }
+
+  // ---------- the job ad ----------
+
+  function plain(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.querySelectorAll('script, style').forEach(el => el.remove());
+    doc.querySelectorAll('li').forEach(el => el.prepend('- '));
+    doc.querySelectorAll('br, p, div, li, ul, ol, h1, h2, h3, h4, h5, h6, tr').forEach(el => el.after('\n'));
+    return doc.body.textContent.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  // Most job pages carry the whole ad for search engines, as schema.org/JobPosting.
+  function posting(doc) {
+    for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
+      let data;
+      try { data = JSON.parse(script.textContent); } catch { continue; }
+      const job = [data, data?.['@graph']].flat(2).find(x => [x?.['@type']].flat().includes('JobPosting'));
+      if (!job?.description) continue;
+      const at = [job.jobLocation].flat()[0]?.address, org = job.hiringOrganization;
+      // Some sites escape the HTML once more.
+      const text = plain(/<\w/.test(job.description) ? job.description : plain(job.description));
+      return {text, title: tidy(job.title), company: tidy(typeof org === 'string' ? org : org?.name),
+        location: [at?.addressLocality, at?.addressCountry?.name || at?.addressCountry].filter(x => typeof x === 'string' && x).join(', ')};
+    }
+    return null;
+  }
+  const AD_WORDS = /\b(experience|requirements?|qualifications?|responsibilit\w+|skills|you will|you['’]ll|we offer|benefits|your (role|profile|tasks)|about (the role|you|us)|erfahrung|aufgaben|anforderungen|kenntnisse|(dein|ihr) profil|wir bieten)\b/gi;
+
+  const BOARDS = /^(join|linkedin|indeed|xing|stepstone|glassdoor|arbeitnow|remotive|google|monster|reed|totaljobs|personio|recruitee|smartrecruiters|teamtailor|workable|workday|myworkdayjobs|bamboohr|softgarden|umantis|successfactors|icims|taleo|apply|work|jobs?|careers?)$/i;
+
+  // {text, title, company, location}, or null if this page has no ad that can be recognised for sure.
+  async function ad() {
+    const get = url => fetch(url, {signal: AbortSignal.timeout(6000)}).then(res => { if (!res.ok) throw new Error(res.status); return res; });
+    let found = null;
+    try {
+      if (portal === 'Greenhouse') {
+        const text = document.querySelector('.job__description')?.innerText.trim() || '', {slug} = about();
+        if (text.length > 400) found = {text};
+        else if (ghId()) {  // an embedded form has no ad
+          const job = await (await get(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}/jobs/${encodeURIComponent(ghId())}`)).json();
+          found = {text: plain(plain(job.content)), title: tidy(job.title), company: tidy(job.company_name), location: tidy(job.location?.name)};
+        }
+      } else if (portal) {  // the ad's own page has it, also when this one only shows the form
+        const path = location.pathname.match(new RegExp('^/[^/]+/' + UUID.source))?.[0];
+        if (path) found = posting(new DOMParser().parseFromString(await (await get(location.origin + path)).text(), 'text/html'));
+      } else {
+        const page = document.body.innerText, form = findForm();
+        found = posting(document);
+        // A site that changes jobs without loading a new page can leave the previous ad behind.
+        if (found && !flat(page + document.title).includes(flat(found.title))) found = null;
+        if (!found) {
+          let text = (document.querySelector('main') || document.body).innerText;
+          if (form && form !== document.body) text = text.replace(form.innerText, '');
+          if (text.length > 800 && new Set((text.match(AD_WORDS) || []).map(word => word.toLowerCase())).size > 2) found = {text: text.trim()};
+        }
+        // The site's own name, as the ad writes it. Job boards and portals are not the employer.
+        const {slug, company} = about(), name = slug.replace(/[^a-z0-9]/gi, '');
+        if (found && !found.company && !company && name.length > 2 && !BOARDS.test(name)) {
+          const said = found.text.match(new RegExp(`\\b${name}\\b`, 'gi'))?.filter(word => /^\p{Lu}/u.test(word)) || [];
+          if (said.length > 1) found.company = said[0];
+        }
+      }
+    } catch { /* the panel asks for the ad instead */ }
+    return found?.text.length >= 200 ? {title: '', company: '', location: '', ...found, text: found.text.slice(0, 20000)} : null;
   }
 
   // The address of the form when this page only shows the ad.
@@ -375,8 +451,7 @@
 
   function status() {
     const form = findForm();
-    const ad = portal === 'Greenhouse' ? tidy(document.querySelector('.job__description')?.innerText) : portal ? '' : (document.querySelector('main') || document.body).innerText.slice(0, 20000);
-    return {portal, form: !!form, count: form ? [...form.querySelectorAll(CONTROLS)].filter(usable).length : 0, formUrl: form ? '' : formUrl(), sent: isSent(), ad: ad.slice(0, 20000), ...about()};
+    return {portal, form: !!form, count: form ? [...form.querySelectorAll(CONTROLS)].filter(usable).length : 0, formUrl: form ? '' : formUrl(), sent: isSent(), ...about()};
   }
 
   const THANKS = /thank(s| you) for (applying|your (application|interest|submission))|application (has been |was )?(successfully )?(submitted|received|sent)|successfully submitted/i;
@@ -408,7 +483,7 @@
     document.documentElement.append(css);
   }
 
-  globalThis.jobmaster = {status, scan, fill, attach, values, show, setState, style};
+  globalThis.jobmaster = {status, ad, scan, fill, attach, values, show, setState, style};
 
   // ---------- the button on the page, and noticing that the application went out ----------
 

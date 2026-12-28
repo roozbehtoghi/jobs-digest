@@ -309,12 +309,16 @@ def create(bucket_of, login_required, api_key):
     @login_required
     def data():
         profile, (saved, _) = cv(), stored()
-        ready = {i['job']: i['id'] for i in reversed(applications.load(bucket_of(), applications.INDEX)[0].get('items', []))
-                 if i.get('job') and i['status'] == 'ready'}  # the newest one per job
+        items = applications.load(bucket_of(), applications.INDEX)[0].get('items', [])
+        ready = {i['job']: i['id'] for i in reversed(items) if i.get('job') and i['status'] == 'ready'}  # the newest one per job
         digest, state = (applications.load(bucket_of(), n)[0] for n in ('digest.json', inbox.FILE))
-        return {'csrf': session['csrf'], 'extension': extension_zip.version(), 'has_cv': bool(profile), 'me': person(profile, saved['answers']), 'saved': saved['answers'], 'memory': saved['memory'],
+        jobs = inbox.entries(digest, state)
+        listed = {j['id'] for j in jobs}
+        others = [{'id': i['id'], 'title': i['title'], 'company': i['company'], 'page': i.get('page', '')} for i in items
+                  if i['status'] == 'ready' and i.get('job') not in listed]  # tailored to an ad from somewhere else
+        return {'csrf': session['csrf'], 'extension': extension_zip.version(), 'has_cv': bool(profile), 'me': person(profile, saved['answers']), 'saved': saved['answers'], 'memory': saved['memory'], 'others': others,
                 'jobs': [{k: j.get(k) or '' for k in ('id', 'title', 'company', 'folder', 'board', 'has_ad')} | {'application': ready.get(j['id'], '')}
-                         for j in inbox.entries(digest, state)]}
+                         for j in jobs]}
 
     @bp.post('/answers')
     @login_required
@@ -344,6 +348,8 @@ def create(bucket_of, login_required, api_key):
         if not key:
             return {'error': 'The OpenRouter key is not connected to the dashboard yet.'}, 422
         found = inbox.find(bucket_of(), request.form.get('job', '')) or {}
+        if not found and applications.ID.fullmatch(request.form.get('application', '')):  # a job from somewhere else, tailored to before
+            found = applications.load(bucket_of(), applications.path(request.form['application']))[0].get('job', {})
         job = {'title': found.get('title') or text(request.form.get('title'), 200), 'company': found.get('company') or text(request.form.get('company'), 200),
                'ad': (found.get('ad') or request.form.get('ad', '')).strip()[:cv_tailor.AD_CHARS],
                'location': text(found.get('location') or request.form.get('location'), 200), 'board': board_name(found.get('board'))}

@@ -342,6 +342,30 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.post('/new', job=inbox.job_id(self.job), ad=AD).status_code, 200)
         self.assertEqual(self.get('/..%2Fstate').status_code, 404)
 
+    def test_the_cv_can_be_used_without_tailoring(self):
+        self.assertEqual(self.get('/cv.pdf').status_code, 404)
+        self.post('/cv', text=CV)
+        got = self.get('/cv.pdf')
+        self.assertIn('Alex Example - CV.pdf', got.headers['Content-Disposition'])
+        text = t.squash(' '.join(page.extract_text() for page in PdfReader(io.BytesIO(got.data)).pages))
+        profile = json.loads(self.bucket.data['applications/cv.json'][0])['profile']
+        for key, fact in t.facts(profile).items():
+            if not re.fullmatch(r'r\d+', key): self.assertIn(t.squash(fact), text)
+        self.assertEqual(self.model.features, ['cv-import'])  # no AI needed
+
+    def test_a_job_from_somewhere_else_is_recognised_again(self):
+        self.post('/cv', text=CV)
+        key = self.post('/new', title='SRE', company='Elsewhere', ad=AD, page='ashby:123').json['id']
+        data = lambda: self.c.get('/app/autofill/data', base_url='https://localhost').json
+        self.assertEqual(data()['others'], [])  # not finished yet
+        self.post(f'/{key}/write'), self.post(f'/{key}/check')
+        self.assertEqual(data()['others'], [{'id': key, 'title': 'SRE', 'company': 'Elsewhere', 'page': 'ashby:123'}])
+        listed = self.tailor()
+        self.assertEqual(([o['id'] for o in data()['others']], data()['jobs'][0]['application']), ([key], listed))
+        with patch('autofill.suggest', return_value=({}, False)) as suggest:
+            self.c.post('/app/autofill/suggest', base_url='https://localhost', data={'csrf': 'tok', 'application': key, 'title': 'Form', 'fields': '[{"id": "f1", "label": "Why us?"}]'})
+        self.assertEqual({k: suggest.call_args.args[5][k] for k in ('title', 'company', 'ad')}, {'title': 'SRE', 'company': 'Elsewhere', 'ad': AD.strip()})
+
     def test_compatibility_is_scored_by_the_ai_and_kept(self):
         key = inbox.job_id(self.job)
         self.assertIn('Upload your CV', self.post('/match', job=key).json['error'])
