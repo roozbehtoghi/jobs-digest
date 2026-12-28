@@ -16,7 +16,7 @@
       notice.hidden = !text; notice.textContent = text || ''; notice.className = 'toast ' + (good ? 'ok' : 'error');
       if (text && notice.getBoundingClientRect().top < 110) notice.scrollIntoView({block: 'center'});
     }
-    async function call(path, fields) {
+    async function call(path, fields, onEvent) {
       const options = {redirect: 'error'};
       if (fields) {
         options.method = 'POST';
@@ -27,6 +27,7 @@
       let res;
       try { res = await fetch(base + path, options); } catch (e) { throw new Error('No connection, or you were signed out. Reload the page.'); }
       const type = res.headers.get('content-type') || '';
+      if (type.includes('event-stream')) return parts(res, onEvent);
       const body = type.includes('json') ? await res.json() : {};
       if (res.status === 413) throw new Error('That file is over 5 MB.');
       if (!res.ok) throw new Error(body.error || 'Something went wrong (' + res.status + '). Reload and try again.');
@@ -130,12 +131,31 @@
       if (hasAd(current)) tailor(current); else { asking.set(current, ['Tailor CV and letter', tailor]); bar(); $('textarea', strip).focus(); }
     };
 
+    /* An answer in parts: every part goes to onEvent, the last one is returned. */
+    async function parts(res, onEvent) {
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (let rest = ''; ;) {
+        const chunk = await reader.read().catch(() => ({done: true}));
+        if (chunk.done) throw new Error('The connection broke. Try again.');
+        const events = (rest + chunk.value).split('\n\n');
+        rest = events.pop();
+        for (const event of events) {
+          if (!event.startsWith('data: ')) continue;
+          const part = JSON.parse(event.slice(6));
+          if (part.error) throw new Error(part.error);
+          if (part.done) return part.done;
+          onEvent(part);
+        }
+      }
+    }
+
     /* compatibility: only when asked, one ad at a time */
     const assess = $('#match-job'), assessing = {}, LEVEL = {low: 'Low', medium: 'Medium', high: 'High', ideal: 'Ideal applicant'};
     async function compare(id, ad) {
       if (assessing[id] && !assessing[id].error) return;
       asking.delete(id); assessing[id] = {}; bar(); matchCard();
-      try { data.matches[id] = await call('/match', {job: id, ad: ad || ''}); delete assessing[id]; }
+      const early = part => { assessing[id].rating = part.rating; if (id === current) matchCard(); };
+      try { data.matches[id] = await call('/match', {job: id, ad: ad || ''}, early); delete assessing[id]; }
       catch (e) { assessing[id] = {error: e.message}; }
       matchCard(); badges();
     }
@@ -148,28 +168,29 @@
       return el('div', {className: 'fit-meter', role: 'img', 'aria-label': LEVEL[m.level] + ', ' + m.score + ' of 100'}, ...steps.map((s, i) => el('i', {className: i <= at ? 'on' : ''})));
     }
     function matchCard() {
-      const run = assessing[current], m = data && data.matches[current], article = $('#job-content article');
+      const run = assessing[current], m = run && run.rating || data && data.matches[current], article = $('#job-content article');
       assess.disabled = !!(run && !run.error);
       $('span', assess).textContent = m ? 'Assess again' : 'Assess compatibility';
       if (!article) return;
       $('.job-head', article).append(assess);  // one button, moved to the title of the job on screen
       $$('.fit', article).forEach(n => n.remove());
       let card = null;
-      if (run && !run.error) card = el('section', {className: 'fit'}, el('div', {className: 'busy', textContent: 'Comparing your CV with this ad, about 30 seconds. You can keep browsing.'}));
-      else if (run) card = el('section', {className: 'fit'}, el('span', {className: 'err', textContent: run.error}));
+      if (run && !run.error && !run.rating) card = el('section', {className: 'fit'}, el('div', {className: 'busy', textContent: 'Comparing your CV with this ad, a few seconds. You can keep browsing.'}));
+      else if (run && run.error) card = el('section', {className: 'fit'}, el('span', {className: 'err', textContent: run.error}));
       else if (m) {
-        const order = {missing: 0, partly: 1, met: 2}, count = k => m.requirements.filter(r => r.match === k).length;
-        const rows = [...m.requirements].sort((a, b) => b.must - a.must || order[a.match] - order[b.match]);
+        const needs = m.requirements || [];  // they follow a few seconds after the score
+        const order = {missing: 0, partly: 1, met: 2}, count = k => needs.filter(r => r.match === k).length;
+        const rows = [...needs].sort((a, b) => b.must - a.must || order[a.match] - order[b.match]);
         card = el('section', {className: 'fit fit-' + m.level},
           el('div', {className: 'fit-head'}, el('div', {}, el('span', {className: 'hint', textContent: 'Your compatibility'}), el('b', {textContent: LEVEL[m.level]})),
             el('span', {className: 'spacer'}), el('span', {className: 'fit-score'}, el('b', {textContent: m.score}), '/100')),
           meter(m), el('p', {textContent: m.verdict}),
           m.outdated && el('p', {className: 'hint', textContent: 'Your CV changed since. Assess again for a fresh score.'}),
-          el('details', {}, el('summary', {textContent: count('met') + ' met, ' + count('partly') + ' partly, ' + count('missing') + ' missing'}),
+          !m.requirements ? el('div', {className: 'busy', textContent: 'Listing what the ad asks for…'}) : el('details', {}, el('summary', {textContent: count('met') + ' met, ' + count('partly') + ' partly, ' + count('missing') + ' missing'}),
             el('div', {className: 'needs'}, ...rows.map(r => el('div', {className: 'need'},
               el('span', {className: r.match, title: r.match, textContent: {met: '✓', partly: '~', missing: '–'}[r.match]}),
               el('div', {}, el('b', {textContent: r.text}), el('span', {className: 'muted', textContent: r.must ? '' : ' · nice to have'}),
-                el('div', {textContent: r.note}), el('div', {className: 'hint', textContent: 'Ad: “' + r.quote + '”'}),
+                r.note ? el('div', {textContent: r.note}) : null, el('div', {className: 'hint', textContent: 'Ad: “' + r.quote + '”'}),
                 r.evidence.length ? el('div', {className: 'hint', textContent: 'CV: ' + r.evidence.join(' · ')}) : null)))),
             el('p', {className: 'hint', textContent: 'Scored by ' + m.model + ' on ' + days(m.at) + '. An estimate, not what the employer sees.'})));
       }

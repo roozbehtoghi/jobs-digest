@@ -89,7 +89,7 @@ There are **no spend caps**: a run spends what it needs, limited only by each ac
 | --- | --- |
 | Apify scraping | about $0.0006 per ad scraped (≈ $0.60 for 1,000 ads) |
 | AI review | about $0.0004 per ad reviewed with the default model (≈ 3 cents for 60 ads); larger models cost 10–20× more |
-| Compatibility score | about $0.002 per job with the default model, about 30 seconds |
+| Compatibility score | about $0.002 per job with the default model. The score takes about 3 seconds, the list of requirements a few more |
 | Ask AI | under $0.001 per question with Mistral or Luna; with Sonnet about $0.02 for the first and under $0.01 for each one after |
 | Tailored CV and letter | about $0.03–0.04 per job with the default writing model |
 | Google Cloud | Cloud Run, Scheduler, Storage, Secret Manager, Cloud Build: cents per month, mostly within free tiers |

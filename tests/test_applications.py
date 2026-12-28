@@ -3,7 +3,7 @@ import json
 import re
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from pypdf import PdfReader
@@ -60,8 +60,7 @@ WROTE = {'requirements': [{'id': 'a', 'text': 'Terraform', 'quote': 'You know Te
 MATCH = {'requirements': [{'text': 'Terraform', 'quote': 'You know Terraform', 'must': True, 'match': 'met', 'evidence': ['[r1b2]'], 'note': 'You write modules.'},
                           {'text': 'Datadog', 'quote': 'use Datadog', 'must': True, 'match': 'met', 'evidence': ['zz9'], 'note': 'You use it daily.'},
                           {'text': 'Rust', 'quote': 'You must know Rust', 'must': True, 'match': 'missing', 'evidence': [], 'note': 'No Rust.'},
-                          {'text': 'Writing', 'quote': 'clear writing', 'must': False, 'match': 'missing', 'evidence': ['r1b1'], 'note': 'Not shown.'}],
-         'score': 74, 'verdict': 'Good on Terraform.'}
+                          {'text': 'Writing', 'quote': 'clear writing', 'must': False, 'match': 'missing', 'evidence': ['r1b1'], 'note': 'Not shown.'}]}
 LETTER = {'contact': 'Nobody Named', 'paragraphs': [[{'text': 'At Acme I operate 50+ EKS clusters.', 'sources': ['r1b1']}],
                                                    [{'text': 'I have 9 years of experience.', 'sources': ['r1b1']}, {'text': 'I would be glad to talk.', 'sources': []}]]}
 
@@ -79,6 +78,7 @@ class Fake:
         self.features.append(feature)
         if schema is t.IMPORT_SCHEMA: return json.loads(json.dumps(RAW))
         if schema is t.CV_SCHEMA: return json.loads(json.dumps(WROTE))
+        if schema is compat.SCORE_SCHEMA: return {'covered': ['Terraform'], 'lacking': ['Rust'], 'score': 74, 'verdict': 'Good on Terraform.'}
         if schema is compat.SCHEMA: return json.loads(json.dumps(MATCH))
         if schema is t.LETTER_SCHEMA: return json.loads(json.dumps(LETTER))
         if schema is t.FIX_SCHEMA:
@@ -347,7 +347,10 @@ class RouteTests(unittest.TestCase):
         self.assertIn('Upload your CV', self.post('/match', job=key).json['error'])
         self.post('/cv', text=CV)
         self.assertEqual(self.get('/data').json['matches'], {})  # nothing until it is asked for
-        got = self.post('/match', job=key).json
+        events = [json.loads(e[6:]) for e in self.post('/match', job=key).text.split('\n\n') if e.startswith('data: ')]
+        self.assertEqual(events[0], {'rating': {'level': 'high', 'score': 74, 'verdict': 'Good on Terraform.'}})  # the score comes first
+        got = events[-1]['done']
+        self.assertEqual((len(events), got['cost']), (2, 0.02))  # both questions are counted
         self.assertEqual((got['level'], got['score']), ('high', 74))
         # A quote the ad doesn't contain is dropped; a match without a real CV fact counts as missing.
         self.assertEqual([(r['text'], r['match'], r['evidence']) for r in got['requirements']],
@@ -359,6 +362,26 @@ class RouteTests(unittest.TestCase):
         self.assertIn('no longer', self.post('/match', job='nope').json['error'])
         self.post('/forget', what='cv')
         self.assertNotIn('applications/matches.json', self.bucket.data)
+
+    def test_a_failed_compatibility_check_says_why_and_is_not_kept(self):
+        self.post('/cv', text=CV)
+        for wrong in ([], MATCH['requirements'][:2]):
+            with patch.dict(MATCH, requirements=wrong):
+                self.assertIn('"error": "This ad says too little', self.post('/match', job=inbox.job_id(self.job)).text)
+        with patch.object(compat, 'rate', side_effect=KeyError('score')), self.assertLogs('applications', 'ERROR'):
+            self.assertIn('"error": "Something went wrong', self.post('/match', job=inbox.job_id(self.job)).text)
+        self.assertEqual(self.get('/data').json['matches'], {})
+
+    def test_a_model_that_must_think_is_asked_again(self):
+        sent = []
+
+        def post(url, json, **kw):
+            sent.append(json['reasoning']['effort'])
+            return MagicMock(ok=len(sent) > 1, status_code=400 if len(sent) == 1 else 200, text='{"error":{"message":"Reasoning is mandatory for this endpoint"}}',
+                             json=lambda: {'choices': [{'message': {'content': '{"a": 1}'}}], 'usage': {'cost': 0.001}})
+        with patch.object(t.requests, 'post', post):
+            self.assertEqual(REAL_MODEL('k', 'x/y', effort='none').ask('compatibility', '', '', {}), {'a': 1})
+        self.assertEqual(sent, ['none', 'low'])
 
     def test_chat_knows_the_cv_and_the_ad_and_is_kept(self):
         url, name, sent = '/chat/' + inbox.job_id(self.job), 'openai/gpt-6-luna', []
