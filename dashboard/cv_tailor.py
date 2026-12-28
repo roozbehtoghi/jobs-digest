@@ -262,6 +262,12 @@ def facts(profile):
     return out
 
 
+def untailored(profile):
+    """The CV as it was uploaded, in the shape of a draft."""
+    return {'summary': profile['summary'], 'projects': profile['projects'], 'roles': [{'id': r['id'], 'lines': r['bullets']} for r in profile['roles']],
+            'skills': [{'group': g['group'], 'items': [i['id'] for i in g['items']]} for g in profile['skills']]}
+
+
 SLOT = re.compile(r'\[[^\[\]]+\](?!\()')  # [an instruction], but not a [link](https://...)
 GREETING = re.compile(r'(?:dear|hi|hello|hey|to whom|sehr geehrte|liebe|hallo|guten tag)\b.{0,80}[,:!]', re.I)
 SIGN_OFF = re.compile(r'(?:(?:kind|best|warm|many)? ?regards|best wishes|best|sincerely|yours \w+|cheers|many thanks|thanks|thank you|'

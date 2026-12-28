@@ -6,6 +6,7 @@ const read = async key => (await session.get(key))[key];
 chrome.runtime.onInstalled.addListener(async ({reason}) => {
   const origin = await base();
   if (origin) await follow(origin).catch(() => {});
+  await chrome.storage.local.remove('cv');  // older versions kept a second CV here
   if (reason === 'install') chrome.runtime.openOptionsPage();
 });
 
@@ -23,7 +24,7 @@ chrome.tabs.onCreated.addListener(async tab => {
   const job = opening && opening.tab === tab.openerTabId && Date.now() - opening.at < 8000 ? opening.job : await read('job:' + tab.openerTabId);
   if (job) await session.set({['job:' + tab.id]: job});
 });
-chrome.tabs.onRemoved.addListener(id => session.remove(['job:' + id, 'go:' + id, 'frame:' + id, 'open:' + id, 'filled:' + id]));
+chrome.tabs.onRemoved.addListener(id => session.remove(['job:' + id, 'said:' + id, 'go:' + id, 'frame:' + id, 'open:' + id, 'filled:' + id]));
 
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== chrome.runtime.id || !sender.tab) return;

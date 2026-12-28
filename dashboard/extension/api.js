@@ -48,13 +48,14 @@ export async function post(path, form = {}) {
   return answer(res);
 }
 
+// Without an application: the CV as it was uploaded to JobMaster.
 export async function pdf(application, which) {
-  const res = await request(`applications/${application}/${which}.pdf`);
+  const res = await request(application ? `applications/${application}/${which}.pdf` : 'applications/cv.pdf');
   if (!res.ok) throw new ApiError('other', 'Could not load the PDF.');
   const name = res.headers.get('content-disposition')?.match(/filename="?([^";]+)/)?.[1] || (which === 'cv' ? 'CV.pdf' : 'Cover Letter.pdf');
   return {name, data: toBase64(await res.arrayBuffer())};
 }
-export function toBase64(buffer) {
+function toBase64(buffer) {
   const bytes = new Uint8Array(buffer);
   let out = '';
   for (let i = 0; i < bytes.length; i += 32768) out += String.fromCharCode(...bytes.subarray(i, i + 32768));

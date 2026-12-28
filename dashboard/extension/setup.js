@@ -1,4 +1,4 @@
-import {base, load, post, renew, toBase64} from './api.js';
+import {base, load, post, renew} from './api.js';
 
 const $ = id => document.getElementById(id);
 const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; };
@@ -49,29 +49,13 @@ function memory(data) {
   }));
 }
 
-async function file() {
-  const {cv} = await chrome.storage.local.get('cv');
-  $('file-name').textContent = cv ? cv.name : '';
-  $('file-remove').hidden = !cv;
-}
-$('choose').onclick = () => $('file-input').click();
-$('file-input').onchange = async () => {
-  const [picked] = $('file-input').files;
-  if (!picked) return;
-  if (picked.size > 5e6 || !/\.pdf$/i.test(picked.name)) { $('file-name').textContent = 'Choose a PDF of at most 5 MB.'; return; }
-  await chrome.storage.local.set({cv: {name: picked.name, data: toBase64(await picked.arrayBuffer())}});
-  file();
-};
-$('file-remove').onclick = async () => { await chrome.storage.local.remove('cv'); file(); };
-
 async function start() {
   const origin = await base(), host = origin && new URL(origin).host;
   let data = null, note = '';
   try { data = await load(); } catch (e) { note = e.message; if (e.kind === 'connect') { connect(''); return; } }
   connect(host, note);
-  for (const id of ['answers', 'file']) $(id).hidden = !data;
+  $('answers').hidden = !data;
   if (data) { form(data); memory(data); }
 }
-file();
 start();
 chrome.storage.onChanged.addListener(changes => { if (changes.base) start(); });

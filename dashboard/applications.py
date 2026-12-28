@@ -184,7 +184,7 @@ def create(bucket_of, login_required, api_key):
     def mark(data):
         def change(items):
             row = {'id': data['id'], 'at': data['at'], 'status': data['status'], 'title': data['job']['title'], 'company': data['job']['company'],
-                   'job': data.get('inbox', '')}
+                   'job': data.get('inbox', ''), 'page': data.get('page', '')}
             return [row] + [i for i in items if i['id'] != data['id']] if not any(i['id'] == data['id'] for i in items) else [
                 row if i['id'] == data['id'] else i for i in items]
         index(bucket_of(), change)
@@ -384,7 +384,8 @@ def create(bucket_of, login_required, api_key):
             if not job['title']:
                 raise cv_tailor.TailorError('Add the job title.')
             job['ad'] = job['ad'][:cv_tailor.AD_CHARS]
-            data = {'id': secrets.token_hex(8), 'at': now(), 'status': 'new', 'inbox': request.form.get('job', ''), 'job': job, 'cost': 0.0, 'profile': cv['profile'],
+            # page: which posting this is for, as the extension names it, so that it finds this application again.
+            data = {'id': secrets.token_hex(8), 'at': now(), 'status': 'new', 'inbox': request.form.get('job', ''), 'page': request.form.get('page', '')[:300], 'job': job, 'cost': 0.0, 'profile': cv['profile'],
                     'letter': load(bucket_of(), LETTER)[0].get('text', '')}
             put(data, 0)
             mark(data)
@@ -418,6 +419,18 @@ def create(bucket_of, login_required, api_key):
             mark(data)
             return view(data)
         return reply(run)
+
+    @bp.get('/cv.pdf')
+    @login_required
+    def plain_cv():
+        """The stored CV in its own words, for forms filled in without tailoring."""
+        profile = load(bucket_of(), CV)[0].get('profile')
+        if not profile:
+            abort(404)
+        data = {'profile': profile, 'job': {'title': '', 'company': ''}, 'draft': {'cv': cv_tailor.untailored(profile)}}
+        resp = Response(cv_pdf.build('cv', data), mimetype='application/pdf')
+        resp.headers.set('Content-Disposition', 'inline', filename=cv_pdf.filename('cv', data))
+        return resp
 
     @bp.get('/<app_id>')
     @login_required

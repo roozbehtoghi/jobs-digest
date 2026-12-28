@@ -2,6 +2,8 @@
 
 A Chrome extension that fills in job application forms from your own JobMaster. It works on **Greenhouse, Lever and Ashby**, also when a company embeds them in its own site. On other career pages, click the icon and it tries its best.
 
+Every job can be tailored to, also one that is not in your JobMaster: the panel reads the ad from the page, or from the job's own page if you are already on the form, and asks you to paste it if it can't find it. The CV in your JobMaster is the only one it needs.
+
 It attaches your tailored CV and cover letter, fills in your details, answers the questions it can prove from your CV or your saved answers, and drafts the open ones. You check the form and press Submit. **The extension never submits.** When the application has gone out, the job moves to *Applied* in your JobMaster.
 
 ## Install
@@ -18,6 +20,8 @@ Every JobMaster works, whatever its address and login: a password, Cloudflare Ac
 ## Use
 
 Press **Open ad** in JobMaster, click through LinkedIn, Indeed or Arbeitnow to the form, and press **Fill with JobMaster**. The extension remembers which job you came from. If it isn't sure, it asks.
+
+Found a job somewhere else? Open it, click the JobMaster icon and press **Tailor CV and letter**. On a portal it doesn't fill in, download both PDFs from the panel. **Check** shows the ad it will use, and you can correct it. A job you tailored to before is recognised, so you don't pay twice.
 
 | Colour | Meaning |
 |---|---|
@@ -36,7 +40,7 @@ Press **Open ad** in JobMaster, click through LinkedIn, Indeed or Arbeitnow to t
 - Your details go from your JobMaster to the form in front of you, and nowhere else. The AI gets the questions, your CV facts and saved answers, without your email, phone and links.
 - Some portals save a draft or upload the CV while the form is being filled in, just as when you type it yourself.
 - It can read the three portals, your own JobMaster after you allow it, and a page on which you click the icon. No other site.
-- It uses the browser's login to your JobMaster and stores no password. A PDF you add in the settings stays on your computer.
+- It uses the browser's login to your JobMaster and stores no password.
 
 ## Files
 
