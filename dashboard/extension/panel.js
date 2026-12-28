@@ -110,6 +110,12 @@ function picker(card) {
   search.focus();
 }
 
+const newer = (a, b) => a.split('.').map(Number).reduce((found, n, i) => found || Math.sign(n - (Number(b.split('.')[i]) || 0)), 0) > 0;
+function updateNote() {
+  if (!data?.extension || !newer(data.extension, chrome.runtime.getManifest().version)) return null;
+  return h('p', {className: 'muted small', style: 'text-align:center'}, `Version ${data.extension} of this extension is out. `, button('Get it', async () => chrome.tabs.create({url: await base() + '/app#applications'}), 'link'));
+}
+
 async function ready() {
   const {job, page} = now, card = jobCard(), own = (await chrome.storage.local.get('cv')).cv, tailored = job?.application;
   if (tailored) card.append(h('div', {className: 'files'}, ...['Tailored CV', 'Cover letter'].map(name => h('div', {className: 'file'}, h('span', {textContent: '📄'}), h('b', {textContent: name}), h('span', {className: 'muted', textContent: 'ready'})))));
@@ -123,7 +129,7 @@ async function ready() {
   }
   card.append(actions);
   show(job?.folder === 'applied' && h('div', {className: 'note', textContent: 'You already applied to this job, according to your JobMaster.'}), card,
-    h('p', {className: 'muted small', style: 'text-align:center', textContent: 'Your application only goes out when you press Submit yourself.'}));
+    h('p', {className: 'muted small', style: 'text-align:center', textContent: 'Your application only goes out when you press Submit yourself.'}), updateNote());
 }
 
 // ---------- filling ----------
@@ -187,7 +193,7 @@ async function fill({tailor: first = false} = {}) {
     const missed = new Set(wrote.length ? await run('fill', wrote) : []);
     for (const f of open) {
       const a = answers[f.id];
-      if (a && !missed.has(f.id)) set(f.id, {state: a.basis === 'written' || a.check ? 'check' : 'done', why: a.check || {written: 'AI draft from your CV. Read it.', cv: 'From your CV', saved: 'From your saved answers'}[a.basis], basis: a.basis, sources: a.sources, text: a.values.join(', ')});
+      if (a && !missed.has(f.id)) set(f.id, {state: a.basis === 'written' || a.check ? 'check' : 'done', why: a.check || {written: 'AI draft from your CV. Read it.', cv: 'From your CV', saved: 'From your saved answers', agreed: 'Agreed, as you chose in the settings.'}[a.basis], basis: a.basis, sources: a.sources, text: a.values.join(', ')});
       else if (a) set(f.id, {state: 'need', why: `Could not enter "${a.values.join(', ').slice(0, 90)}". Please do it by hand.`});
       else if (left[f.id] === 'private') set(f.id, {why: 'Personal question. Yours to answer or skip.', left: true});
       else if (left[f.id] === 'consent') set(f.id, {why: 'Read this and decide yourself.', left: true});

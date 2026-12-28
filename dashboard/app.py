@@ -32,6 +32,7 @@ import archive
 import autofill
 import chat
 import config
+import extension_zip
 import inbox
 
 LOG = logging.getLogger('dashboard')
@@ -329,7 +330,7 @@ def index():
                            board_names=config.BOARD_NAMES, skill_text=config.skill_lines(cfg['skill_points']),
                            efforts=config.EFFORTS, models=sorted(openrouter_models()), price=model_price(cfg['ai_model']), cv_price=model_price(cfg['cv_model']),
                            match_price=model_price(cfg['match_model']), chat_models=chat.MODELS, chat_max=chat.MAX_QUESTION,
-                           default_email=os.environ.get('EMAIL_TO', ''), csrf=session['csrf'], user=g.get('email'))
+                           default_email=os.environ.get('EMAIL_TO', ''), extension_version=extension_zip.version(), csrf=session['csrf'], user=g.get('email'))
 
 
 @app.get(APP + '/jobs.csv')
