@@ -65,12 +65,13 @@
     const heading = box.querySelector('.ashby-application-form-question-title, legend, .application-label, .upload-label, .select__label');
     const own = controls.length === 1 && !['radio', 'checkbox', 'file'].includes(first.type) ? first.labels?.[0] : null;
     const label = tidy(heading?.innerText) || tidy(own?.innerText) || refs.map(id => id && tidy(document.getElementById(id)?.innerText)).filter(Boolean).join(' ')
-      || lines.find(line => !known.has(flat(line))) || tidy(first.getAttribute('aria-label') || first.placeholder || first.name);
-    const noise = /^(select\.{3}|start typing.*|attach|dropbox|google drive|enter manually|accepted file types.*|upload file|or drag and drop here|type here.*|pick date.*|0 ?\/ ?\d+)$/i;
+      || lines.find(line => !known.has(flat(line))) || tidy(first.getAttribute('aria-label') || first.placeholder);
+    const noise = /^(select\.{3}|start typing.*|attach|dropbox|google drive|enter manually|accepted file types.*|upload file|or drag and drop here|type here.*|pick date.*|(please )?select|-+|0 ?\/ ?\d+)$/i;
     const help = lines.filter(line => !known.has(flat(line)) && !label.includes(line) && !line.includes(label) && !noise.test(line)).join(' ');
     const required = controls.some(el => el.required || el.getAttribute('aria-required') === 'true')
-      || /[*✱]|\(required\)/.test(label) || !!box.querySelector('[class*=_required_], .required, [aria-required=true]');
-    return {label: tidy(label.replace(/[*✱]|\(required\)/g, '')).slice(0, 700), help: help.slice(0, 500), required};
+      || /[*✱]|\(required\)/.test(label) || lines.some(line => line.startsWith(label) && /^ ?[*✱]/.test(line.slice(label.length)))  // the star can stand next to the label
+      || !!box.querySelector('[class*=_required_], .required, [aria-required=true]');
+    return {nameless: !label, label: tidy((label || first.name).replace(/[*✱]|\(required\)/g, '')).replace(/ ?:$/, '').slice(0, 700), help: help.slice(0, 500), required};
   }
 
   // ---------- custom dropdowns ----------
@@ -134,7 +135,7 @@
       } else if (el.type === 'file') type = 'file';
       else if (el.tagName === 'SELECT') {
         type = el.multiple ? 'multi' : 'choice';
-        options = [...el.options].filter(o => o.value && !o.disabled && !/^select\b|^[-–—. ]*$/i.test(tidy(o.text))).map(o => tidy(o.text));
+        options = [...el.options].filter(o => o.value && !o.disabled && !/^(please )?select\b|^[-–—. ]*$/i.test(tidy(o.text))).map(o => tidy(o.text));
       } else if (el.matches('[role=combobox]')) type = 'combo';
       else if (el.type === 'date' || el.matches('[class*=input-date]')) type = 'date';
       else if (el.type === 'number') type = 'number';
@@ -158,7 +159,7 @@
   // Which plain detail a field asks for. These are filled in without AI.
   function kindOf({el, label, type}) {
     const id = `${el.name} ${el.id}`, text = label.toLowerCase();
-    if (type === 'file') return /cover|anschreiben|motivation/i.test(id + text) ? 'letter_file' : /resume|cv|lebenslauf/i.test(id + ' ' + text) ? 'cv_file' : '';
+    if (type === 'file') return /cover|anschreiben|motivation/i.test(id + text) ? 'letter_file' : /r[eé]sum[eé]|curriculum|cv|lebenslauf/i.test(id + ' ' + text) ? 'cv_file' : '';
     if (type === 'combo' && el.id === 'country' && /phone/i.test(boxText(el))) return 'phone_country';
     if (/^(_systemfield_)?location\b|location-input|candidate-location/i.test(el.id) || (/^(current |your )?(location|city)( \(city\))?$/.test(text)) || /where are you (currently )?(located|based)|which city/.test(text)) return 'location';
     if (!['text', 'long'].includes(type)) return type === 'combo' || type === 'choice' ? (/^country$|country (of residence|do you (currently )?(live|reside))|(current|your) country/.test(text) ? 'country' : '') : '';
@@ -168,7 +169,7 @@
     if (/first.?name|given name|vorname/.test(text)) return 'first_name';
     if (/last.?name|surname|family name|nachname/.test(text)) return 'last_name';
     if (/^(full |legal |your |full legal )?name$/.test(text) || el.id === '_systemfield_name') return 'full_name';
-    if (el.type === 'email' || /^e-?mail( address)?$/.test(text)) return 'email';
+    if (el.type === 'email' || /^e-?mail([ -]?(address|adresse))?( ?\/ ?(login|user ?name))?$/.test(text)) return 'email';
     if (el.type === 'tel' || /^(mobile |phone |telephone )?(phone|number|mobile|telephone)( number)?$/.test(text)) return 'phone';
     if (/linked.?in/.test(text)) return 'linkedin';
     if (/github/.test(text) && !/describe|experience/.test(text)) return 'github';
@@ -185,6 +186,7 @@
       const id = 'f' + (i + 1);
       field.kind = kindOf(field);
       field.value = valueOf(field);
+      if (field.nameless && !field.kind && !field.required) continue;  // nobody can tell what it asks for
       if (field.type === 'combo' && !field.kind && !field.value) {
         const list = await openList(field.el);
         await until(() => !/loading/i.test(listOf(field.el)?.innerText || ''), 1500);
