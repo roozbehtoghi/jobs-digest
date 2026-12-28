@@ -6,7 +6,7 @@ const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.c
 const GROUPS = [
   ['About you', [['first_name', 'First name'], ['last_name', 'Last name'], ['preferred_name', 'Name you like to be called', 'Only if it differs'], ['email', 'Email'], ['phone', 'Phone, with country code', '+49 170 1234567'],
     ['city', 'City'], ['country', 'Country', 'In English, such as Germany'], ['company', 'Current employer'], ['linkedin', 'LinkedIn'], ['github', 'GitHub'], ['website', 'Website']]],
-  ['Only you know these', [['work_countries', 'Where may you work without a visa?', 'For example: all EU countries as an EU citizen. For the UK I need sponsorship.', 1], ['nationality', 'Nationality'], ['salary', 'Salary expectation', 'For example: 85,000 EUR gross a year'],
+  ['Only you know these', [['work_countries', 'Where may you work without a visa?', 'For example: all EU countries as an EU citizen. For the UK I need sponsorship.', 1], ['nationality', 'Nationality'], ['pronouns', 'Pronouns', 'Such as he/him, she/her or they/them. Empty: never answered'], ['salary', 'Salary expectation', 'For example: 85,000 EUR gross a year'],
     ['notice', 'Notice period or earliest start', 'For example: 3 months to the end of a month'], ['relocate', 'Would you relocate?', 'For example: no, remote only'], ['office', 'Office days', 'For example: up to 2 days a month in Berlin'],
     ['travel', 'Travel', 'For example: 2 to 4 trips a year'], ['on_call', 'On-call', 'For example: yes, in a fair rotation']]]];
 const PRIVACY = ['privacy', 'Always agree to privacy notices'];  // the one switch among the answers
