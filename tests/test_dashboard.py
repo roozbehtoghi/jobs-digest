@@ -119,6 +119,51 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('value="GB" data-country="GB"', body)
         self.assertIn('mistral-5-flash', body)
 
+    def test_dashboard_brand_and_favicon(self):
+        login = self.c.get('/app/login').get_data(as_text=True)
+        self.login()
+        for page in (login, self.c.get('/app').get_data(as_text=True)):
+            self.assertIn('<title>JobMaster</title>', page)
+            self.assertIn('class="wordmark">JobMaster</span>', page)
+            self.assertIn('href="/static/jobmaster.svg"', page)
+        with self.c.get('/static/jobmaster.svg') as icon:
+            self.assertEqual(icon.mimetype, 'image/svg+xml')
+            self.assertIn(b'<svg', icon.data)
+
+    def test_dashboard_navigation_and_latest_digest(self):
+        job = {'title': 'Engineer', 'company': 'A & B', 'url': 'https://example.org/1',
+               'ai': {'fit_score': 8, 'why': 'Experience with <cloud>'}}
+        digest = {'jobs': [job], 'earlier': [dict(job, url='https://example.org/2')]}
+        self.d.read_json.side_effect = lambda name: digest if name == 'digest.json' else {}
+        self.login()
+        body = self.c.get('/app').get_data(as_text=True)
+        self.assertIn('data-folder="inbox"', body)
+        self.assertIn('data-pref="theme"', body)
+        self.assertIn('data-pref="density"', body)
+        self.assertEqual(body.count('class="fresh"'), 1)
+        self.assertEqual(body.count('class="job-row"'), 2)
+        self.assertIn('Experience with &lt;cloud&gt;', body)
+        self.assertNotIn('fit_score', body)
+
+    def test_run_status_is_private_and_tracks_worker_lease(self):
+        path = '/app/run-status'
+        self.assertEqual(self.c.get(path).status_code, 302)
+        self.login()
+        request = self.d.bucket().blob.return_value
+        request.exists.return_value = True
+        state = {'status': 'running', 'outbox': {'to': 'private@example.org'}}
+        files = {'state.json': state}
+        self.d.read_json.side_effect = lambda name: files.get(name, {})
+        self.assertEqual(self.c.get(path).json, {'result': 'requested'})
+        files['run_lock.json'] = {'expires_at': 10**11}
+        self.assertEqual(self.c.get(path).json, {'result': 'running'})
+        request.exists.return_value = False
+        files['run_lock.json'] = {'expires_at': 1}
+        self.assertEqual(self.c.get(path).json, {'result': 'failed'})
+        for result in ('successful', 'failed', 'partial'):
+            state['status'] = result
+            self.assertEqual(self.c.get(path).json, {'result': result})
+
     def test_dashboard_shows_keyword_filter_counts(self):
         digest = {'at': '2026-12-20T09:00:00+00:00', 'candidates': 3, 'jobs': [],
                   'funnel': {'passed': 3, 'title': 120, 'not English': 40}}
@@ -244,7 +289,7 @@ class CloudflareAccessTests(unittest.TestCase):
         body = r.get_data(as_text=True)
         self.assertIn('Continue with Google', body)
         self.assertIn('href="/app"', body)
-        self.assertNotIn('Job Digest', body)                    # says nothing about what is behind it
+        self.assertNotIn('JobMaster', body)                       # keep the private dashboard brand behind login
 
     def test_share_preview_is_public_but_other_static_paths_stay_guarded(self):
         page = self.c.get('/?share=1', base_url='https://origin.run.app',

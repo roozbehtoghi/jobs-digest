@@ -29,6 +29,7 @@ API = 'https://api.apify.com/v2'
 ACTOR = 'centorprat~multi-job-board-scraper'
 TODAY = dt.datetime.now(dt.timezone.utc).date()
 APIFY_TIMEOUT = 900  # seconds per country run; a run that overruns keeps what it collected
+KEEP_UNSORTED_DAYS = 14
 ITEM_FIELDS = 'title,company,location,workplace,jobType,salary,postedAt,description,url,board,alsoOn,seniorityClass,applyUrl,applicationUrl,requisitionId,jobRequisitionId'
 DASHBOARD = os.environ.get('DASHBOARD_URL', '')
 # Places outside the actor's country list that remote boards use as ad locations.
@@ -318,12 +319,11 @@ def ai_review(candidates, cfg, state, notes, api_key):
         usage['incomplete'] = bool(candidates)
         notes.append('OpenRouter key is not available; ranked by keyword rules only.')
         return keyword_only, [], False
-    queue, rest = candidates[:cfg['ai_max_jobs']], candidates[cfg['ai_max_jobs']:]
     reviewer = ai.Reviewer(api_key, cfg['ai_model'], cfg['candidate_profile'], cfg['ai_reasoning_effort'])
-    results = reviewer.review_all([(j, j['description'], j['countries']) for j in queue])
+    results = reviewer.review_all([(j, j['description'], j['countries']) for j in candidates])
     usage['spent'] = round(usage['spent'] + reviewer.spent, 4)
     kept, dropped, failed = [], [], 0
-    for job, verdict in zip(queue, results):
+    for job, verdict in zip(candidates, results):
         if isinstance(verdict, Exception):
             failed += 1
             if job['score'] >= cfg['keyword_min_score']:
@@ -339,13 +339,10 @@ def ai_review(candidates, cfg, state, notes, api_key):
             dropped.append((job, reason, verdict['fit_score']))
             continue
         kept.append(dict(job, ai=verdict, flags=ai.flags(verdict)))
-    kept += [dict(j, flags=j['flags'] + ['Not AI-checked']) for j in rest if j['score'] >= cfg['keyword_min_score']]
-    usage['incomplete'] = bool(rest or failed)
-    if rest:
-        notes.append(f"{len(rest)} more ads were over the {cfg['ai_max_jobs']}-ad AI limit and used keyword rules only.")
+    usage['incomplete'] = bool(failed)
     if reviewer.exhausted:
         notes.append('OpenRouter credits ran out during this run; the remaining ads used keyword rules only.')
-    notes.append(f"AI review ({cfg['ai_model']}): {len(queue) - failed} checked, {len(dropped)} dropped, "
+    notes.append(f"AI review ({cfg['ai_model']}): {len(candidates) - failed} checked, {len(dropped)} dropped, "
                  f'{failed} not checked; cost ${reviewer.spent:.3f} (this month ${usage["spent"]:.2f}).')
     LOG.info('AI calls=%s spent=%.4f', reviewer.calls, reviewer.spent)
     return kept, dropped, reviewer.exhausted
@@ -414,6 +411,14 @@ def take_run_request(bucket):
         return False
 
 
+def read_inbox(bucket):
+    """The dashboard's inbox decisions; empty until the first one is made."""
+    try:
+        return json.loads(bucket.blob('inbox.json').download_as_text())
+    except NotFound:
+        return {}
+
+
 def due(state, cfg, forced):
     """Return a reason not to run, or None."""
     if forced:
@@ -427,8 +432,9 @@ def due(state, cfg, forced):
 
 
 def public(job):
+    # The ad text lets the dashboard tailor a CV to the job later.
     return {k: job.get(k) for k in ('title', 'company', 'location', 'url', 'date', 'country', 'countries', 'score', 'reasons', 'flags', 'ai',
-                                    'salary', 'workplace', 'job_type', 'board', 'also_on')}
+                                    'salary', 'workplace', 'job_type', 'board', 'also_on')} | {'description': (job.get('description') or '')[:20_000]}
 
 
 def now():
@@ -462,9 +468,10 @@ def run_lock(bucket):
             LOG.warning('Run lease was already removed or replaced')
 
 
-def collect(cfg, state, forced, token, or_key, balances):
+def collect(cfg, state, forced, token, or_key, balances, inbox):
     cutoff = lambda days: (TODAY - dt.timedelta(days=days)).isoformat()
-    seen = identity.retain(state.get('seen', {}), cutoff(90))
+    # Jobs sorted in the dashboard inbox (passed, applied, saved) are never emailed again. Restoring one lifts that.
+    seen = identity.retain(state.get('seen', {}), cutoff(90), identity.sorted_keys(inbox, config.COUNTRIES))
     policy = identity.policy(cfg)
     rejected = identity.retain(state.get('rejected', {}), cutoff(30)) if state.get('policy') == policy else {}
     found, errors, notes = {}, [], []
@@ -526,10 +533,10 @@ def collect(cfg, state, forced, token, or_key, balances):
     kept, dropped, ai_exhausted = ai_review(candidates, cfg, state, notes, or_key)
     for job, _, _ in dropped:
         rejected[key(job)] = dict(job['_sig'], at=TODAY.isoformat())
-    jobs = sorted(kept, key=rank)[:cfg['max_email_jobs']]
+    jobs = sorted(kept, key=rank)
     state.update(seen=seen, rejected=rejected, policy=policy)
     digest = {'at': now(), 'forced': forced, 'candidates': len(candidates), 'funnel': funnel,
-              'jobs': [public(j) for j in jobs], 'notes': notes, 'errors': errors,
+              'jobs': [dict(public(j), found=TODAY.isoformat()) for j in jobs], 'notes': notes, 'errors': errors,
               'dropped': [{'title': j['title'], 'company': j['company'], 'url': j['url'],
                            'country': '/'.join(j['countries']), 'reason': reason, 'fit': fit,
                            'evidence': j.get('drop_evidence', {})} for j, reason, fit in dropped]}
@@ -537,6 +544,44 @@ def collect(cfg, state, forced, token, or_key, balances):
             'to': cfg['email_to'] or os.environ['EMAIL_TO'],
             'identities': {key(j): j['_sig'] for j in jobs},
             'partial': bool(errors or partial or ai_exhausted or state['ai']['incomplete'])}, ai_exhausted
+
+
+def unsorted_jobs(bucket, digest):
+    """Jobs from earlier digests that were not sorted in the inbox yet, so a new run does not sweep them away.
+    Each stays for KEEP_UNSORTED_DAYS after it was found."""
+    try:
+        old = json.loads(bucket.blob('digest.json').download_as_text())
+    except (NotFound, ValueError):
+        return []
+    skip = {j['url'] for j in digest['jobs']} | {r['job'].get('url') for r in read_inbox(bucket).get('records', {}).values() if r['folder'] != 'inbox'}
+    oldest, out = (TODAY - dt.timedelta(days=KEEP_UNSORTED_DAYS)).isoformat(), []
+    for job in old.get('jobs', []) + old.get('earlier', []):
+        found = job.get('found') or (old.get('at') or '')[:10]
+        if found >= oldest and job.get('url') not in skip:
+            skip.add(job.get('url'))
+            out.append(dict(job, found=found))
+    return out
+
+
+def archive_ads(bucket, digest):
+    """Keep every delivered job with its full ad for six months, one file per month it was found in, long after it left the inbox.
+    Runs over the carried-over jobs too, so a failed write is made up for by the next run."""
+    months = {}
+    for job in digest['jobs'] + digest['earlier']:
+        months.setdefault(job['found'][:7], {})[job['url']] = job
+    for month, jobs in months.items():
+        blob = bucket.blob(f'{config.ADS}{month}.json')
+        try:
+            blob.reload()
+            generation, saved = blob.generation, json.loads(blob.download_as_text(if_generation_match=blob.generation))
+        except NotFound:
+            generation, saved = 0, {}
+        if jobs.keys() - saved.keys():
+            blob.upload_from_string(json.dumps(dict(jobs, **saved), ensure_ascii=False), content_type='application/json', if_generation_match=generation)
+    keep = set(config.ads_months(TODAY))
+    for blob in bucket.list_blobs(prefix=config.ADS):
+        if blob.name[len(config.ADS):-len('.json')] not in keep:
+            blob.delete()
 
 
 def deliver(bucket, state, save, password):
@@ -551,7 +596,12 @@ def deliver(bucket, state, save, password):
             state['seen'][k] = dict(sig, at=TODAY.isoformat())
         state.update(last_sent=TODAY.isoformat(), last_success_at=pending['sent_at'])
         save()  # A retry after this checkpoint only has to publish the dashboard.
+    d['earlier'] = unsorted_jobs(bucket, d)
     bucket.blob('digest.json').upload_from_string(json.dumps(d), content_type='application/json')
+    try:
+        archive_ads(bucket, d)
+    except Exception:
+        LOG.exception('Could not archive the ads. The next run tries again.')
     state['status'] = 'partial' if pending['partial'] else 'successful'
     state.pop('outbox')
     save()
@@ -610,7 +660,7 @@ def execute(bucket):
     try:
         if 'outbox' not in state:
             balances = refresh()
-            pending, exhausted = collect(cfg, state, forced, token, or_key, balances)
+            pending, exhausted = collect(cfg, state, forced, token, or_key, balances, read_inbox(bucket))
             state['outbox'] = pending
             save()  # Durable before SMTP. Never rescrape to retry a queued email.
             latest = refresh(['openrouter'] if exhausted else [])

@@ -10,6 +10,7 @@ It works for any kind of job: platform engineering, product design, data science
 - **AI that reads the ads for you:** it checks whether a job is really remote, whether you can do it from your country, whether it needs a language you don't speak or a security clearance, and how well it fits you (0–10). Then it explains why in one line.
 - **Fewer repeats.** it remembers what you've seen, across boards and countries.
 - **Cheap to run:** about $0.40 per run at default settings (almost all of it scraping; the AI review is about 3 cents), with email alerts before an account runs dry.
+- **Fills in the application forms:** a [Chrome extension](dashboard/extension/README.md) for Greenhouse, Lever and Ashby attaches your tailored CV and letter and answers the questions it can prove. You press Submit.
 - **Deploys itself:** push to `main` and GitHub Actions rebuilds only the part you changed, with no cloud keys stored in GitHub.
 
 > 🤖 **Setting this up with an AI coding agent?** Point it at this file. [Set it up](#set-it-up) is written as a runbook: it lists what to ask you, in order, and the exact commands to run.
@@ -37,7 +38,7 @@ A run goes through four steps, each narrowing the ads down further:
 3. **AI review.** Ads up to the configured review limit are read by an LLM through [OpenRouter](https://openrouter.ai) (any model with structured output; default `mistralai/mistral-5-flash`, see [Choosing a model](#choosing-a-model)). It answers a fixed set of questions: Is the ad in English? Truly fully remote? Workable from your country? Needs a language you don't speak? Clearance? Permanent or contract? How senior? Pay? **Fit with your profile, 0–10?** Plain code, not the model, then applies your rules to those answers. Anything the AI wasn't sure about is kept and flagged for you to check.
 4. **Email.** Confirmed matches come first. *Excellent matches* score at least 8, followed by *Good matches*. *Needs verification* separates uncertain eligibility from technical fit. *Unreviewed* groups keyword-only leads. Supporting excerpts are checked against the supplied ad before display.
 
-**It remembers.** Jobs you were emailed aren't sent again for 90 days, and jobs the AI rejected aren't paid for again for 30 days. Matching uses employer requisition IDs, canonical URLs and similar descriptions for matching company/title pairs. Old company/title fingerprints remain valid until expiry. Changing the profile, model or matching rules invalidates earlier AI rejections.
+**It remembers.** Jobs you were emailed aren't sent again for 90 days, jobs you saved, applied to or marked irrelevant in the dashboard are never sent again, and jobs the AI rejected aren't paid for again for 30 days. Matching uses employer requisition IDs, canonical URLs and similar descriptions for matching company/title pairs. Old company/title fingerprints remain valid until expiry. Changing the profile, model or matching rules invalidates earlier AI rejections.
 
 **When something fails, it falls back:**
 - **A board fails.** the other searches carry on, and the email says what failed. The free feed keeps running when paid credit is exhausted. If every search fails, the worker records a failure and keeps the previous digest.
@@ -47,19 +48,34 @@ A run goes through four steps, each narrowing the ads down further:
 
 ## The dashboard
 
-**Inbox** opens on your latest digest. Search by company, title, location or skill, or select **Needs verification** to focus on uncertain arrangements. The detail pane separates board metadata from excerpts and shows questions to check before applying. The inbox displays no ratings. The matching rules and email still use the configured thresholds.
+**Inbox** opens on your latest digest. Search by company, title, location or skill. The detail pane separates board metadata from excerpts and shows questions to check before applying. The inbox displays no ratings. The matching rules and email still use the configured thresholds.
 
-Use **Save**, **Mark applied**, **Pass** and **Restore** to move a job. **Undo** reverses changes made during the current page session. J/K move through jobs, S saves and X passes. The personal dashboard shares decisions and reading position across signed-in devices. A separate `inbox.json` object retains snapshots of jobs you moved across digest replacements. These decisions don't send applications, train the model or modify the worker's delivery history. Existing installations must apply the [Terraform inbox permission](infra/iam.tf) before deploying the dashboard.
+Use **Save**, **Mark applied**, **Irrelevant** and **Restore** to move a job. **Undo** reverses changes made during the current page session. J/K move through jobs, S saves and X marks a job irrelevant. The personal dashboard shares decisions and reading position across signed-in devices. A separate `inbox.json` object retains snapshots of jobs you moved across digest replacements. The full ad is shown under the summary, loaded when you open a job; **Open ad** goes to the original page. Jobs you haven't sorted stay in the inbox for 14 days after they were found. Every delivered job is also archived with its full ad for six months; **Download all jobs (CSV)** in Runs gives you all of them except those marked irrelevant. The worker reads these decisions so that a job you sorted never comes back, even if it is listed again on another board; **Restore** lifts that. They don't send applications or train the model. Existing installations must apply the [Terraform inbox permission](infra/iam.tf) before deploying the dashboard.
+
+**Assess compatibility** on a job lets AI score how well your CV fits that ad: low, medium, high or ideal applicant, with a score out of 100, a verdict, and each requirement marked met, partly met or missing. Code checks that every quoted requirement is in the ad and every cited fact is in your CV. It only runs when you press it. Choose the model in Settings; the score is an estimate, not what an employer sees.
+
+**Ask AI** opens a chat beside the ad. It knows your CV and that job's full ad, and nothing about your other jobs. Pick Mistral 5 Flash, GPT-6 Luna or Sonnet 5.6 for each question; every answer shows its model and cost. Each job keeps its own conversation (the last 100 jobs, up to 40 messages each) on all your devices until you clear it or delete your CV.
+
+**CV & applications** holds your CV and, if you like, a cover letter template (PDF, Word or text). Template text stays word for word; only instructions in square brackets, such as `[Two sentences on why this role interests me]`, are filled in for each job and checked. A letter without brackets is used as an example of your tone. Then press **Tailor CV** on any job in the inbox. About 30 seconds later the same job offers a tailored CV, a cover letter, or both as one PDF. You can also paste an ad you found elsewhere. What makes the result trustworthy:
+
+- **Facts only come from your CV.** It is split into numbered facts, each compared word for word with your file. Employers, job titles, dates, skills, education and certificates are copied by code; the AI may only choose, order and reword your bullets, summary and projects.
+- **Every line names its sources, and is checked twice.** Code refuses numbers and product names that are not in the cited facts, and facts borrowed from another job. Then a second model from a different company, which sees only the line and its sources, looks for claims that go further than the evidence.
+- **Failures don't get through.** A refused line is rewritten once and checked again. If it still fails, your own wording is used, or the line is left out. No PDF exists before the check has finished.
+- **You can see the proof.** Select any line to see the CV text and the ad quote behind it, edit it (then it is marked as yours, not as checked), or go back to your own wording. **Match** lists what the ad asks for and where your CV shows no clear evidence.
+
+Email, phone and links are never sent to the AI, and requests only go to providers that don't store or train on them. Existing installations must apply the [Terraform permissions](infra/iam.tf) for `applications/` and the OpenRouter key before deploying. The worker stores each ad's full text with the job. If a board only gives a teaser (Reed does this for some ads), the page asks you to paste the ad.
+
+Each feature shows up in OpenRouter as its own app, so you can see what it costs: `job-digest-job-review`, `job-digest-compatibility`, `job-digest-ad-chat`, `job-digest-cv-import`, `job-digest-cv-tailor`, `job-digest-cover-letter`, `job-digest-fact-check` and `job-digest-fact-check-repair`.
 
 **Runs** shows the next run, both account balances from worker snapshots refreshed on daily triggers and searches while active (OpenRouter also shows what your key spent today and this month, including other projects that share it), and the last run's numbers (ads scanned, passed, dropped, emailed) with a chart of which rule dropped how many. **Settings** holds every lever, with a searchable country picker, per-country board toggles, and a save bar that appears only when something changed. **Run now** and **Pause** are always at the top. Everything below applies from the next run:
 
 | Group | Settings |
 | --- | --- |
-| 🗓️ Schedule and email | every *N* days · posted within *N* days · jobs per email · email title · recipient |
+| 🗓️ Schedule and email | every *N* days · posted within *N* days · email title · recipient |
 | 🔍 Search | keywords · countries · boards per country · ads per board · parallel runs · remote-only · salary-only · titles to skip |
 | 🧮 Keyword pass | title terms · must-mention terms · skill points (`terraform, opentofu = 4`) · points needed |
 | 🚫 Hard filters | English ad · maximum office days per month across all countries (0–3) · no language you don't speak · no required or obtainable clearance · no contract roles |
-| 🤖 AI | on/off · model (price shown) · reasoning effort · minimum fit · ads reviewed per run |
+| 🤖 AI | on/off · review model and CV writing model (prices shown) · reasoning effort · minimum fit |
 | 🔔 Alerts | email when Apify or OpenRouter balance drops below $X |
 | 👤 Profile | who you are and what you need; the AI matches every ad against it |
 
@@ -73,6 +89,9 @@ There are **no spend caps**: a run spends what it needs, limited only by each ac
 | --- | --- |
 | Apify scraping | about $0.0006 per ad scraped (≈ $0.60 for 1,000 ads) |
 | AI review | about $0.0004 per ad reviewed with the default model (≈ 3 cents for 60 ads); larger models cost 10–20× more |
+| Compatibility score | about $0.002 per job with the default model, about 30 seconds |
+| Ask AI | under $0.001 per question with Mistral or Luna; with Sonnet about $0.02 for the first and under $0.01 for each one after |
+| Tailored CV and letter | about $0.03–0.04 per job with the default writing model |
 | Google Cloud | Cloud Run, Scheduler, Storage, Secret Manager, Cloud Build: cents per month, mostly within free tiers |
 
 Scraped ads ≈ *ads per board* × *keywords* × *boards* × *countries* (remote boards count once, not per country); that's the setting that moves the bill most. Apify's free plan includes $5 of usage a month.
@@ -87,6 +106,8 @@ Any OpenRouter model with structured output works; pick it in the dashboard. We 
 | **`mistralai/mistral-5-flash`** (default) | **$0.025** | 57 of 60 | differences were borderline 4–5/10 fits only |
 | `google/gemini-2.5-flash-lite` | $0.032 | 49 of 60 | called several clearly remote jobs "not remote" |
 | `google/gemini-3.1-flash-lite` | $0.085 | 50 of 60 | same problem, and dearer |
+
+For writing CVs and letters we compared eight models on one real CV and two ads. The default, `openai/gpt-6.2-sol` ($0.03–0.04 per application), wrote the most natural letters. `anthropic/claude-sonnet-5.6` was close at twice the price, `openai/gpt-6.1-terra` ($0.02) was wordier, and models under one cent mostly repeated the CV. For checking, `mistralai/mistral-5-flash` caught all 15 planted false claims among 30 lines without refusing an honest one, in two runs. That is a small test, so still read what you send.
 
 Low reasoning effort was as good as medium for the default model. If you change the model, compare a run's *Dropped by AI* list on the dashboard with the previous one before trusting it.
 
@@ -264,7 +285,10 @@ worker/            the search: scrape → keyword pass → AI review → email  
   main.py            run flow, Apify client, keyword pass, alerts
   ai.py              OpenRouter prompt, answer schema, keep/drop rules
   digest_email.py    the HTML and plain-text email
-dashboard/         the settings site                                       (Cloud Run service)
+dashboard/         inbox, CV & applications, settings                      (Cloud Run service)
+  applications.py    routes and storage for CVs and applications
+  cv_tailor.py       CV facts, writing prompts, and the two checks
+  cv_pdf.py          the PDF layout
 shared/config.py   every setting: defaults, limits, supported countries and boards
 infra/             Terraform foundation, access policies and schedule
 scripts/           one-time setup for Google Cloud + GitHub, and Cloudflare

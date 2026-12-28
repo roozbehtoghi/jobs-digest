@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JobMaster Autofill settings</title>
+<link rel="stylesheet" href="base.css"><link rel="stylesheet" href="setup.css"></head>
+<body><div class="page">
+<header><span class="brand"><img src="icons/48.png" alt="">JobMaster Autofill</span></header>
+<section class="card" id="connect"></section>
+<form class="card" id="answers" hidden>
+  <h2>Your standard answers</h2>
+  <p class="muted">Forms ask these again and again. They are saved in your own JobMaster. What you leave empty is never guessed: the form shows it to you instead.</p>
+  <div class="grid" id="grid"></div>
+  <div class="save"><button class="primary">Save answers</button><span id="saved" class="muted" role="status"></span></div>
+</form>
+<section class="card" id="file" hidden>
+  <h2>Your own CV as a PDF</h2>
+  <p class="muted">Used when a job has no tailored CV. It stays on this computer.</p>
+  <div class="save"><button type="button" id="choose">Choose a PDF</button><span id="file-name" class="muted"></span><button type="button" class="link" id="file-remove" hidden>Remove</button>
+  <input type="file" id="file-input" accept="application/pdf,.pdf" hidden></div>
+</section>
+<section class="card" id="memory" hidden><h2>Remembered answers</h2><p class="muted">Answers you chose to remember. They help with similar questions on other forms.</p><div id="notes"></div></section>
+</div><script type="module" src="setup.js"></script></body></html>

@@ -9,8 +9,31 @@ Change the profile, keywords, countries and keyword rules from the dashboard for
 """
 import datetime as dt
 import json
+import os
 import re
 from urllib.parse import urlsplit
+
+
+def openrouter_headers(api_key=None, feature=''):
+    """Each feature shows up as its own app at OpenRouter, such as job-digest-compatibility.
+
+    OpenRouter tells apps apart by the host in HTTP-Referer only; another title or path just renames the same app. So the
+    feature goes in front of the host. It is a label: nothing has to answer at that address."""
+    name = f'job-digest-{feature}' if feature else 'job-digest'
+    # Send only the configured origin. Never forward a request host, path, query or credentials.
+    scheme, host = 'http', 'localhost'
+    try:
+        url = urlsplit(os.environ.get('DASHBOARD_URL', ''))
+        if url.scheme in ('http', 'https') and url.hostname and url.username is None:
+            scheme, host = url.scheme, url.netloc
+    except ValueError:
+        pass
+    headers = {'HTTP-Referer': f'{scheme}://{name}.{host}' if feature or host == 'localhost' else f'{scheme}://{host}',
+               'X-OpenRouter-Title': name, 'X-OpenRouter-App-Visibility': 'hidden'}
+    if api_key:
+        headers['Authorization'] = f'Bearer {api_key}'
+    return headers
+
 
 # Example profile. Replace it from the dashboard; the saved version lives in the state bucket.
 CANDIDATE = """Senior platform / DevOps engineer. Strongest in Kubernetes (managed clusters on AWS),
@@ -51,7 +74,7 @@ BOARD_NAMES = {'indeed': 'Indeed', 'linkedin': 'LinkedIn', 'dice': 'Dice', 'reed
 # Options that used to be offered but the actor rejects; dropped silently from stored settings.
 RETIRED_BOARDS = {'glassdoor'}
 # Settings that no longer exist (dropped) or were renamed (moved).
-RETIRED_KEYS = {'apify_run_cap_usd', 'apify_monthly_budget_usd', 'ai_run_budget_usd', 'ai_monthly_budget_usd'}
+RETIRED_KEYS = {'apify_run_cap_usd', 'apify_monthly_budget_usd', 'ai_run_budget_usd', 'ai_monthly_budget_usd', 'ai_max_jobs', 'max_email_jobs'}
 RENAMED_KEYS = {'exclude_german_required': 'exclude_language_required'}
 EFFORTS = ['none', 'low', 'medium', 'high']
 
@@ -68,7 +91,6 @@ DEFAULTS = {
     'only_with_salary': False,
     'exclude_title_words': ['junior', 'internship', 'werkstudent', 'working student', 'praktikum', 'graduate'],
     'posted_within_days': 14,
-    'max_email_jobs': 30,
     'email_to': '',
     'require_english_ad': True,
     'require_fully_remote': True,
@@ -94,8 +116,9 @@ DEFAULTS = {
     'ai_enabled': True,
     'ai_model': 'mistralai/mistral-5-flash',
     'ai_reasoning_effort': 'low',
+    'cv_model': 'openai/gpt-6.2-sol',  # writes tailored CVs and cover letters in the dashboard
+    'match_model': 'mistralai/mistral-5-flash',  # scores how well the CV fits an ad, when asked in the dashboard
     'ai_min_fit': 5,
-    'ai_max_jobs': 60,
     'alert_apify_remaining_usd': 1.00,
     'alert_openrouter_remaining_usd': 2.00,
     'candidate_profile': CANDIDATE,
@@ -108,11 +131,9 @@ NUMBERS = {
     'max_jobs_per_board': (int, 5, 200),
     'apify_parallel_runs': (int, 1, 5),
     'posted_within_days': (int, 1, 30),
-    'max_email_jobs': (int, 1, 100),
     'keyword_min_score': (int, 0, 100),
     'prefilter_min_score': (int, 0, 100),
     'ai_min_fit': (int, 0, 10),
-    'ai_max_jobs': (int, 0, 500),
     'alert_apify_remaining_usd': (float, 0.0, 1000.0),
     'alert_openrouter_remaining_usd': (float, 0.0, 1000.0),
 }
@@ -234,10 +255,10 @@ def validate(raw):
     if not 1 <= len(title) <= 60:
         raise ConfigError('digest title must be 1-60 characters')
     cfg['digest_title'] = title
-    model = str(cfg['ai_model']).strip()
-    if not re.fullmatch(r'~?[a-z0-9._-]+/[A-Za-z0-9._:-]+', model):
-        raise ConfigError('ai_model must look like provider/model')
-    cfg['ai_model'] = model
+    for name in ('ai_model', 'cv_model', 'match_model'):
+        cfg[name] = str(cfg[name]).strip()
+        if not re.fullmatch(r'~?[a-z0-9._-]+/[A-Za-z0-9._:-]+', cfg[name]):
+            raise ConfigError(f'{name} must look like provider/model')
     if cfg['ai_reasoning_effort'] not in EFFORTS:
         raise ConfigError(f'ai_reasoning_effort must be one of {", ".join(EFFORTS)}')
     profile = str(cfg['candidate_profile']).strip()
@@ -273,6 +294,17 @@ def save(bucket, cfg, generation):
 # Used by both the email and dashboard, including digests saved before this release.
 TIERS = {'strong': 'Excellent matches', 'good': 'Good matches',
          'verify': 'Needs verification', 'unchecked': 'Unreviewed'}
+
+
+ADS = 'applications/ads/'  # every delivered job with its full ad, one file per month: applications/ads/2026-12.json
+KEEP_ADS_DAYS = 183
+
+
+def ads_months(today):
+    """Names of the month files that can hold a job found in the last six months."""
+    first = today - dt.timedelta(days=KEEP_ADS_DAYS)
+    count = (today.year - first.year) * 12 + today.month - first.month + 1
+    return [f'{y}-{m + 1:02}' for y, m in (divmod(first.year * 12 + first.month - 1 + i, 12) for i in range(count))]
 
 
 def tier(job):

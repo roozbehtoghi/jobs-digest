@@ -1,0 +1,43 @@
+name: Release the Chrome extension
+# When the extension changes on main, checks and packs it and publishes the zip as a GitHub release, once per version.
+# The dashboard serves the same zip from its own image; deploy.yml takes care of that.
+on:
+  push:
+    branches: [main]
+    paths: [dashboard/extension/**, '!**.md', dashboard/extension_zip.py, .github/workflows/extension.yml]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: extension-release
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write  # create the release and its tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash scripts/check-extension.sh
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(python3 dashboard/extension_zip.py "$RUNNER_TEMP/extension.zip")"
+          tag="extension-v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$tag is already released"; exit 0
+          fi
+          file="$RUNNER_TEMP/jobmaster-autofill-$version.zip"
+          mv "$RUNNER_TEMP/extension.zip" "$file"
+          last="$(git tag --list 'extension-v*' --sort=-v:refname | head -1)"
+          {
+            echo 'Unpack the zip, open `chrome://extensions`, switch on **Developer mode**, press **Load unpacked** and choose the folder.'
+            echo; echo '**Changes**'
+            git log --no-merges --format='- %s' ${last:+"$last.."}HEAD -- dashboard/extension | head -30
+            echo; echo "SHA-256: \`$(sha256sum "$file" | cut -d' ' -f1)\`"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" "$file" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "JobMaster Autofill $version" --notes-file "$RUNNER_TEMP/notes.md"
