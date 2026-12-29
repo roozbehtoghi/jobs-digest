@@ -88,7 +88,8 @@ def smartrecruiters(name):
 
 def recruitee(name):
     jobs = (_get(f'https://{name}.recruitee.com/api/offers/') or {}).get('offers', [])
-    return [(j['title'], j.get('location'), j['careers_url'], f"{j.get('description')} {j.get('requirements')}") for j in jobs]
+    # Not careers_url: that is the employer's own site, which some let break.
+    return [(j['title'], j.get('location'), f"https://{name}.recruitee.com/o/{j['slug']}", f"{j.get('description')} {j.get('requirements')}") for j in jobs]
 
 
 def personio(name):
@@ -117,10 +118,17 @@ def names(job):
     site = (urlsplit(job.get('company_site') or '').hostname or '').removeprefix('www.')
     if site:
         out.append(site.split('.')[0])
-    words = re.findall(r'[a-z0-9]+', re.sub(r'\([^)]*\)|[|•].*|\s[-–]\s.*', ' ', clean(job.get('company'))).replace('&', ' and '))
-    while len(words) > 1 and words[-1] in LEGAL_FORMS | {'group', 'the', 'and'}:
-        words.pop()
-    out += [''.join(words), '-'.join(words)]
+    full = re.findall(r'[a-z0-9]+', re.sub(r'\([^)]*\)|[|•].*|\s[-–]\s.*', ' ', clean(job.get('company'))).replace('&', ' and '))
+
+    def without(endings):
+        words = list(full)
+        while len(words) > 1 and words[-1] in endings:
+            words.pop()
+        return words
+    words = without(LEGAL_FORMS | {'group', 'the', 'and'})
+    # "saas.group" is saasgroup there and "Reach plc" is reachplc, while most others leave such endings out.
+    for version in (without(LEGAL_FORMS | {'and'}), words, full):
+        out += [''.join(version), '-'.join(version)]
     if words and len(words[0]) > 3:
         out.append(words[0])
     return [n for n in dict.fromkeys(out) if len(n) > 1]
