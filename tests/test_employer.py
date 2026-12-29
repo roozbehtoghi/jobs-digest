@@ -71,10 +71,16 @@ class EmployerTests(unittest.TestCase):
         base = 'https://pay-and-go.jobs.personio.de/'
         self.assertEqual(self.link({base + 'xml?language=en': xml(''), base + 'xml?language=de': xml(AD), base + 'job/7': {}}), base + 'job/7')
 
-    def test_names_without_legal_forms(self):
+    def test_recruitee_links_do_not_depend_on_the_employers_site(self):
+        base = 'https://payandgo.recruitee.com/'
+        offer = {'title': 'Senior Platform Engineer', 'location': 'Berlin', 'slug': 'spe', 'careers_url': 'https://broken.example/o/spe', 'description': AD}
+        self.assertEqual(self.link({base + 'api/offers/': {'offers': [offer]}, base + 'o/spe': {}}), base + 'o/spe')
+
+    def test_names_with_and_without_endings(self):
         names = lambda company, **kw: employer.names(dict(company=company, **kw))
-        self.assertEqual(names('Pay & Co. GmbH'), ['pay'])
-        self.assertEqual(names('Avelios Medical (UK) Ltd'), ['aveliosmedical', 'avelios-medical', 'avelios'])
+        self.assertEqual(names('Pay & Co. GmbH'), ['pay', 'payandcogmbh', 'pay-and-co-gmbh'])
+        self.assertEqual(names('saas.group'), ['saasgroup', 'saas-group', 'saas'])
+        self.assertEqual(names('Avelios Medical (UK) Ltd'), ['aveliosmedical', 'avelios-medical', 'aveliosmedicalltd', 'avelios-medical-ltd', 'avelios'])
         self.assertEqual(names('Halian | Managed Services', company_site='https://www.halian.ae/x'), ['halian'])
         self.assertEqual(names(''), [])
 
