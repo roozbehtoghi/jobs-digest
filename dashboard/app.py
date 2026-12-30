@@ -24,12 +24,18 @@ from zoneinfo import ZoneInfo
 import google.auth
 import jwt
 import requests
-from flask import Flask, abort, flash, g, redirect, render_template, request, session
+from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.auth.transport.requests import AuthorizedSession
 from google.cloud import storage
 
+import ad_text
+import applications
+import archive
+import autofill
+import chat
 import config
+import extension_zip
 import inbox
 
 LOG = logging.getLogger('dashboard')
@@ -63,6 +69,7 @@ if IAP_AUDIENCE and (ACCESS_AUD or not ACCESS_EMAILS):
 app = Flask(__name__)
 app.template_filter('safe_url')(config.safe_url)
 app.secret_key = read_secret('/secrets/dashboard-session/value') or secrets.token_urlsafe(32)
+app.config['MAX_CONTENT_LENGTH'] = 6_000_000
 app.config.update(SESSION_COOKIE_NAME='__Host-jobs', SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True,
                   SESSION_COOKIE_SAMESITE='Strict', PERMANENT_SESSION_LIFETIME=dt.timedelta(hours=12))
 
@@ -196,7 +203,9 @@ def csrf_protect():
     # Browsers send "Origin: null" in some privacy modes; the CSRF token below still guards every other form.
     origin = request.headers.get('Origin')
     allowed = {request.headers.get('X-Forwarded-Host'), request.host}
-    if origin and origin != 'null' and urlparse(origin).netloc not in allowed:
+    # The browser extension. Only an extension the user has allowed on this site gets the login cookies and can read the token.
+    extension = urlparse(origin or '').scheme == 'chrome-extension'
+    if origin and origin != 'null' and not extension and urlparse(origin).netloc not in allowed:
         abort(403)
     if request.path != APP + '/login' and not hmac.compare_digest(request.form.get('csrf', ''), session.get('csrf', '-')):
         abort(403)
@@ -269,7 +278,7 @@ def logout():
 def openrouter_models():
     if time.time() - _models['at'] > 3600:
         try:
-            data = requests.get('https://openrouter.ai/api/v1/models', timeout=10).json()['data']
+            data = requests.get('https://openrouter.ai/api/v1/models', headers=config.openrouter_headers(), timeout=10).json()['data']
             _models['items'] = {m['id']: m for m in data if 'structured_outputs' in (m.get('supported_parameters') or [])}
             _models['at'] = time.time()
         except Exception:
@@ -302,6 +311,21 @@ def next_run(state, cfg):
     return slot.strftime('%a %d %b, 09:00 ') + TZ.key.split('/')[-1].replace('_', ' ')
 
 
+def run_result(state):
+    # A worker marked running without a live lease was interrupted.
+    return 'failed' if state.get('status') == 'running' else state.get('status')
+
+
+@app.get(APP + '/run-status')
+@login_required
+def run_status():
+    if config.active_lock(read_json('run_lock.json')):
+        return {'result': 'running'}
+    if bucket().blob('run_request.json').exists():
+        return {'result': 'requested'}
+    return {'result': run_result(read_json('state.json'))}
+
+
 @app.get(APP)
 @login_required
 def index():
@@ -316,7 +340,7 @@ def index():
     status = {
         'last_attempt': state.get('last_attempt_at') or state.get('last_attempt'),
         'last_sent': state.get('last_sent'),
-        'result': 'running' if running else ('failed' if state.get('status') == 'running' else state.get('status')),
+        'result': 'running' if running else run_result(state),
         'retry': bool(state.get('outbox')),
         'error': state.get('last_error'),
         'last_skip': state.get('last_skip'),
@@ -331,8 +355,25 @@ def index():
     return render_template('index.html', cfg=cfg, generation=generation, cfg_error=cfg_error, status=status,
                            digest=digest, entries=entries, position=review.get('position', ''), numbers=config.NUMBERS, countries=config.COUNTRIES, boards=config.BOARDS,
                            board_names=config.BOARD_NAMES, skill_text=config.skill_lines(cfg['skill_points']),
-                           efforts=config.EFFORTS, models=sorted(openrouter_models()), price=model_price(cfg['ai_model']),
-                           default_email=os.environ.get('EMAIL_TO', ''), csrf=session['csrf'], user=g.get('email'))
+                           efforts=config.EFFORTS, models=sorted(openrouter_models()), price=model_price(cfg['ai_model']), cv_price=model_price(cfg['cv_model']),
+                           match_price=model_price(cfg['match_model']), chat_models=chat.MODELS, chat_max=chat.MAX_QUESTION,
+                           default_email=os.environ.get('EMAIL_TO', ''), extension_version=extension_zip.version(), csrf=session['csrf'], user=g.get('email'))
+
+
+@app.get(APP + '/jobs.csv')
+@login_required
+def jobs_csv():
+    resp = Response(archive.rows(bucket()), mimetype='text/csv')  # streamed: six months of ads can be tens of MB
+    resp.headers.set('Content-Disposition', 'attachment', filename=f'jobs-{dt.date.today()}.csv')
+    return resp
+
+
+@app.get(APP + '/ad/<key>')
+@login_required
+def job_ad(key):
+    """The full ad, loaded when a job is opened: all of them together would make the page several times larger."""
+    job = inbox.find(bucket(), key)
+    return {'blocks': ad_text.blocks(job['ad'])} if job else ({'blocks': []}, 404)
 
 
 @app.post(APP + '/inbox')
@@ -360,6 +401,9 @@ def form_to_config(form):
     cfg['skill_points'] = form.get('skill_points', '')
     for name in ('digest_title', 'email_to', 'ai_model', 'ai_reasoning_effort', 'candidate_profile'):
         cfg[name] = form.get(name, '')
+    for name in ('cv_model', 'match_model'):
+        if form.get(name):  # missing when the page was opened before this setting existed
+            cfg[name] = form[name]
     cfg['candidate_profile'] = cfg['candidate_profile'].replace('\r\n', '\n')
     return cfg
 
@@ -380,9 +424,10 @@ def write_config(cfg, generation):
 def save_settings():
     cfg = form_to_config(request.form)
     models = openrouter_models()
-    if models and cfg['ai_model'].strip() not in models:
-        flash(f"Not saved: OpenRouter has no model '{cfg['ai_model']}' that supports structured output.", 'error')
-        return redirect(APP + '#ai')
+    for name in ('ai_model', 'cv_model', 'match_model'):
+        if models and name in cfg and cfg[name].strip() not in models:
+            flash(f"Not saved: OpenRouter has no model '{cfg[name]}' that supports structured output.", 'error')
+            return redirect(APP + '#ai')
     if write_config(cfg, int(request.form.get('generation', '0'))):
         flash('Settings saved. They apply from the next run.', 'ok')
     return redirect(APP)
@@ -431,8 +476,13 @@ def run_now():
             pass
         flash('Could not start the run. Check the dashboard logs.', 'error')
         return redirect(APP)
-    flash('Run started. It takes about 5-10 minutes; the email and this page update when it finishes.', 'ok')
+    flash('Run started. It takes about 5-10 minutes; you can keep browsing while it runs.', 'ok')
     return redirect(APP)
+
+
+app.register_blueprint(applications.create(lambda: bucket(), login_required, lambda: read_secret('/secrets/openrouter/key')),
+                       url_prefix=APP + '/applications')
+app.register_blueprint(autofill.create(lambda: bucket(), login_required, lambda: read_secret('/secrets/openrouter/key')), url_prefix=APP + '/autofill')
 
 
 if __name__ == '__main__':
