@@ -63,8 +63,10 @@ class Model:
             'usage': {'include': True},
         }
         try:
-            r = requests.post(URL, json=body, timeout=(10, 85),
-                              headers=config.openrouter_headers(self.api_key, feature))
+            r = requests.post(URL, json=body, timeout=(10, 85), headers=config.openrouter_headers(self.api_key, feature))
+            if r.status_code == 400 and self.effort == 'none' and 'reasoning is mandatory' in r.text.lower():
+                self.effort = 'low'  # some models can't answer without thinking first
+                return self.ask(feature, system, user, schema, max_tokens)
         except requests.RequestException as exc:
             raise TailorError('The AI did not answer in time. Try again.') from exc
         if r.status_code == 402:
@@ -258,6 +260,12 @@ def facts(profile):
     for o in profile['other']:
         out.update({f['id']: f['text'] for f in o['lines']})
     return out
+
+
+def untailored(profile):
+    """The CV as it was uploaded, in the shape of a draft."""
+    return {'summary': profile['summary'], 'projects': profile['projects'], 'roles': [{'id': r['id'], 'lines': r['bullets']} for r in profile['roles']],
+            'skills': [{'group': g['group'], 'items': [i['id'] for i in g['items']]} for g in profile['skills']]}
 
 
 SLOT = re.compile(r'\[[^\[\]]+\](?!\()')  # [an instruction], but not a [link](https://...)

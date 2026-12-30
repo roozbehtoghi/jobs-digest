@@ -237,6 +237,18 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(self.store['cfg']['paused'])
 
 
+class SessionLengthTests(unittest.TestCase):
+    def test_google_login_is_not_cut_short_by_the_site_but_a_password_login_is(self):
+        import os
+        import subprocess
+        import sys
+        code = f"import sys; sys.path[:0] = {sys.path!r}; import app; print(app.app.permanent_session_lifetime.total_seconds() / 3600)"
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('ACCESS_', 'IAP_'))}
+        for extra, hours in (({}, 12), ({'ACCESS_TEAM_DOMAIN': 'team.cloudflareaccess.com', 'ACCESS_AUD': 'aud'}, 9600)):
+            out = subprocess.run([sys.executable, '-c', code], env={**env, **extra}, capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), str(float(hours)), out.stderr[-500:])
+
+
 class CloudflareAccessTests(unittest.TestCase):
     """The dashboard accepts only requests that passed Cloudflare Access as an allowed email."""
 

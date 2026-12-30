@@ -6,8 +6,10 @@ their text is kept. Each application keeps its own copy of the CV facts, so its 
 import datetime as dt
 import json
 import logging
+import queue
 import re
 import secrets
+import threading
 
 from flask import Blueprint, Response, abort, request
 from google.api_core.exceptions import NotFound, PreconditionFailed
@@ -182,7 +184,7 @@ def create(bucket_of, login_required, api_key):
     def mark(data):
         def change(items):
             row = {'id': data['id'], 'at': data['at'], 'status': data['status'], 'title': data['job']['title'], 'company': data['job']['company'],
-                   'job': data.get('inbox', '')}
+                   'job': data.get('inbox', ''), 'page': data.get('page', '')}
             return [row] + [i for i in items if i['id'] != data['id']] if not any(i['id'] == data['id'] for i in items) else [
                 row if i['id'] == data['id'] else i for i in items]
         index(bucket_of(), change)
@@ -211,7 +213,7 @@ def create(bucket_of, login_required, api_key):
     @bp.post('/match')
     @login_required
     def match():
-        """Score the CV against one job from the inbox."""
+        """Score the CV against one job from the inbox, as a stream of events: {rating}, then {done} or {error}."""
         def run():
             cv = load(bucket_of(), CV)[0]
             if not cv:
@@ -224,20 +226,44 @@ def create(bucket_of, login_required, api_key):
             if len(ad) < 200:
                 raise cv_tailor.TailorError('Paste the full job ad, so there is something to compare with.')
             cfg, _, _ = config.load(bucket_of())
-            model = cv_tailor.Model(key(), cfg['match_model'])
-            result = compat.assess(model, cv['profile'], {'title': job['title'] or '', 'company': job['company'] or '', 'ad': ad})
-            result.update(at=now(), cv=cv['at'], model=model.name, cost=round(model.spent, 5))
-            for _ in range(4):
-                saved, generation = load(bucket_of(), MATCHES)
-                saved.pop(job_id, None)
-                saved[job_id] = result
+            # Without thinking first: about ten times faster, and the scores are as steady.
+            models = [cv_tailor.Model(key(), cfg['match_model'], effort='none') for _ in range(2)]
+            events = queue.SimpleQueue()
+
+            def work():  # not tied to the page, so the result is also kept if the page is closed meanwhile
                 try:
-                    save(bucket_of(), MATCHES, dict(list(saved.items())[-KEEP_MATCHES:]), generation)
-                    return result
-                except Changed:  # another ad was assessed at the same time
-                    continue
-            raise Changed
+                    result = compat.assess(models, cv['profile'], {'title': job['title'] or '', 'company': job['company'] or '', 'ad': ad},
+                                           lambda rating: events.put({'rating': rating}))
+                    result.update(at=now(), cv=cv['at'], model=models[0].name, cost=round(sum(m.spent for m in models), 5))
+                    keep_match(job_id, result)
+                    events.put({'done': result})
+                except cv_tailor.TailorError as exc:
+                    events.put({'error': str(exc)})
+                except Exception:
+                    LOG.exception('Compatibility failed')
+                    events.put({'error': 'Something went wrong. Try again.'})
+
+            def stream():
+                yield ': started\n\n'
+                while True:
+                    event = events.get()
+                    yield f'data: {json.dumps(event, ensure_ascii=False)}\n\n'
+                    if 'rating' not in event:
+                        return
+            threading.Thread(target=work, daemon=True).start()
+            return Response(stream(), mimetype='text/event-stream', headers={'X-Accel-Buffering': 'no'})
         return reply(run)
+
+    def keep_match(job_id, result):
+        for _ in range(4):
+            saved, generation = load(bucket_of(), MATCHES)
+            saved.pop(job_id, None)
+            saved[job_id] = result
+            try:
+                return save(bucket_of(), MATCHES, dict(list(saved.items())[-KEEP_MATCHES:]), generation)
+            except Changed:  # another ad was assessed at the same time
+                continue
+        raise Changed
 
     def keep_chat(job_id, change):
         """Apply change(messages) to one job's chat. An empty chat is removed."""
@@ -358,7 +384,8 @@ def create(bucket_of, login_required, api_key):
             if not job['title']:
                 raise cv_tailor.TailorError('Add the job title.')
             job['ad'] = job['ad'][:cv_tailor.AD_CHARS]
-            data = {'id': secrets.token_hex(8), 'at': now(), 'status': 'new', 'inbox': request.form.get('job', ''), 'job': job, 'cost': 0.0, 'profile': cv['profile'],
+            # page: which posting this is for, as the extension names it, so that it finds this application again.
+            data = {'id': secrets.token_hex(8), 'at': now(), 'status': 'new', 'inbox': request.form.get('job', ''), 'page': request.form.get('page', '')[:300], 'job': job, 'cost': 0.0, 'profile': cv['profile'],
                     'letter': load(bucket_of(), LETTER)[0].get('text', '')}
             put(data, 0)
             mark(data)
@@ -392,6 +419,18 @@ def create(bucket_of, login_required, api_key):
             mark(data)
             return view(data)
         return reply(run)
+
+    @bp.get('/cv.pdf')
+    @login_required
+    def plain_cv():
+        """The stored CV in its own words, for forms filled in without tailoring."""
+        profile = load(bucket_of(), CV)[0].get('profile')
+        if not profile:
+            abort(404)
+        data = {'profile': profile, 'job': {'title': '', 'company': ''}, 'draft': {'cv': cv_tailor.untailored(profile)}}
+        resp = Response(cv_pdf.build('cv', data), mimetype='application/pdf')
+        resp.headers.set('Content-Disposition', 'inline', filename=cv_pdf.filename('cv', data))
+        return resp
 
     @bp.get('/<app_id>')
     @login_required

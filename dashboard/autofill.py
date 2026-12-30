@@ -2,8 +2,8 @@
 
 The extension fills name, email, phone and links itself. It sends the other questions here, and the AI answers them from three
 sources only: the standard answers the user saved, the facts in their CV, and the job ad. Code then checks every answer:
-  - personal questions (gender, ethnicity, health, ...) and declarations are never answered, whatever the model says. Only if the user
-    switched it on, code agrees to privacy notices;
+  - personal questions (gender, ethnicity, health, ...) and declarations are never answered, whatever the model says. Only code
+    does two of them, and only if the user asked for it: agreeing to privacy notices, and giving the pronouns the user saved;
   - work permits, pay, notice and the like are answered only from what the user saved, never guessed from the CV;
   - a choice must be one of the options on the form;
   - written text is checked against its CV facts, by code and by a second model, and marked for a closer look if it says more.
@@ -31,10 +31,10 @@ STANDARD = {
     'first_name': 'First name', 'last_name': 'Last name', 'preferred_name': 'Name they like to be called', 'email': 'Email', 'phone': 'Phone',
     'city': 'City they live in', 'country': 'Country they live in', 'linkedin': 'LinkedIn', 'github': 'GitHub', 'website': 'Website',
     'company': 'Current employer', 'work_countries': 'Countries or regions where they may work without a visa or sponsorship',
-    'nationality': 'Nationality', 'salary': 'Salary expectation', 'notice': 'Notice period or earliest start',
+    'nationality': 'Nationality', 'pronouns': 'Pronouns', 'salary': 'Salary expectation', 'notice': 'Notice period or earliest start',
     'relocate': 'Willing to relocate', 'office': 'Willing to work in an office', 'travel': 'Willing to travel',
     'on_call': 'Willing to be on call', 'privacy': 'Always agrees to privacy notices (yes or empty)'}
-CONTACT = ('email', 'phone', 'linkedin', 'github', 'website', 'privacy')  # used by code only, so the model never sees them
+CONTACT = ('email', 'phone', 'linkedin', 'github', 'website', 'pronouns', 'privacy')  # used by code only, so the model never sees them
 
 # Personal questions are the user's own to answer or skip.
 PRIVATE = re.compile(r'\b(gender|sex|sexual|orientation|transgender|pronouns?|race|racial|ethnic\w*|hispanic|latin[oax]|veteran|disabilit\w*|disabled|'
@@ -99,13 +99,22 @@ def text(value, limit):
     return ' '.join(str(value or '').split())[:limit]
 
 
+def place(location):
+    """The city and country in a CV's location line. "Germany (Citizen)" names no city."""
+    names = {n.lower(): name for code, name in config.COUNTRIES.items() for n in (name, *config.COUNTRY_ALIASES.get(code, []))}
+    parts = [p.strip() for p in re.split(r'[,/|·]', re.sub(r'\([^)]*\)', ' ', location)) if p.strip()]
+    return (next((p for p in parts if p.lower() not in names and not re.search(r'\b(remote|citizen)\b', p, re.I)), ''),
+            next((names[p.lower()] for p in parts if p.lower() in names), ''))
+
+
 def person(profile, saved):
     """The standard answers, with the CV filling the gaps."""
     out = dict.fromkeys(STANDARD, '')
     if profile:
         first, _, last = cv_pdf.person(profile).partition(' ')
         contact = profile['contact']
-        out.update(first_name=first, last_name=last, email=contact['email'], phone=contact['phone'], city=contact['location'].split(',')[0])
+        city, country = place(contact['location'])
+        out.update(first_name=first, last_name=last, email=contact['email'], phone=contact['phone'], city=city, country=country)
         for link in contact['links']:
             kind = 'linkedin' if 'linkedin.com' in link else 'github' if 'github.com' in link else 'website'
             out[kind] = out[kind] or link
@@ -138,6 +147,26 @@ def agree(field):
     if len(field['options']) == 1:
         return field['options'][0]
     return next((o for o in field['options'] if AGREE.match(o)), '')
+
+
+def _pronouns(words):
+    """he, him/his and He/Him/His are the same; he/they is not."""
+    forms = {f: main for main, others in {'he': 'him his', 'she': 'her hers', 'they': 'them their theirs'}.items() for f in others.split()}
+    return {forms.get(w, w) for w in re.findall(r'[^\W\d_]+', words.lower())} - {'pronoun', 'pronouns', 'and', 'or'}
+
+
+def pronouns(field, saved):
+    """The user's saved pronouns as this field wants them, or [] if it asks for something else or offers no exact match."""
+    if not saved or not re.search(r'\bpronouns?\b', field['label'], re.I) or PRIVATE.search(re.sub(r'\b(gender )?pronouns?\b', '', field['label'], flags=re.I)):
+        return []
+    if not field['options']:
+        return [saved] if field['type'] in ('text', 'long') else []
+    want, offered = _pronouns(saved), {o: _pronouns(o) for o in field['options']}
+    exact = [o for o, words in offered.items() if words == want][:1]
+    if exact or field['type'] != 'multi':
+        return exact
+    parts = [o for o, words in offered.items() if words and words < want]  # he/they, ticked as he/him and they/them
+    return parts if set().union(*(offered[o] for o in parts)) == want else []
 
 
 def read_fields(raw):
@@ -280,12 +309,16 @@ def create(bucket_of, login_required, api_key):
     @login_required
     def data():
         profile, (saved, _) = cv(), stored()
-        ready = {i['job']: i['id'] for i in reversed(applications.load(bucket_of(), applications.INDEX)[0].get('items', []))
-                 if i.get('job') and i['status'] == 'ready'}  # the newest one per job
+        items = applications.load(bucket_of(), applications.INDEX)[0].get('items', [])
+        ready = {i['job']: i['id'] for i in reversed(items) if i.get('job') and i['status'] == 'ready'}  # the newest one per job
         digest, state = (applications.load(bucket_of(), n)[0] for n in ('digest.json', inbox.FILE))
-        return {'csrf': session['csrf'], 'extension': extension_zip.version(), 'has_cv': bool(profile), 'me': person(profile, saved['answers']), 'saved': saved['answers'], 'memory': saved['memory'],
+        jobs = inbox.entries(digest, state)
+        listed = {j['id'] for j in jobs}
+        others = [{'id': i['id'], 'title': i['title'], 'company': i['company'], 'page': i.get('page', '')} for i in items
+                  if i['status'] == 'ready' and i.get('job') not in listed]  # tailored to an ad from somewhere else
+        return {'csrf': session['csrf'], 'extension': extension_zip.version(), 'has_cv': bool(profile), 'me': person(profile, saved['answers']), 'saved': saved['answers'], 'memory': saved['memory'], 'others': others,
                 'jobs': [{k: j.get(k) or '' for k in ('id', 'title', 'company', 'folder', 'board', 'has_ad')} | {'application': ready.get(j['id'], '')}
-                         for j in inbox.entries(digest, state)]}
+                         for j in jobs]}
 
     @bp.post('/answers')
     @login_required
@@ -315,17 +348,20 @@ def create(bucket_of, login_required, api_key):
         if not key:
             return {'error': 'The OpenRouter key is not connected to the dashboard yet.'}, 422
         found = inbox.find(bucket_of(), request.form.get('job', '')) or {}
+        if not found and applications.ID.fullmatch(request.form.get('application', '')):  # a job from somewhere else, tailored to before
+            found = applications.load(bucket_of(), applications.path(request.form['application']))[0].get('job', {})
         job = {'title': found.get('title') or text(request.form.get('title'), 200), 'company': found.get('company') or text(request.form.get('company'), 200),
                'ad': (found.get('ad') or request.form.get('ad', '')).strip()[:cv_tailor.AD_CHARS],
                'location': text(found.get('location') or request.form.get('location'), 200), 'board': board_name(found.get('board'))}
         saved, _ = stored()
         model, checker = cv_tailor.Model(key, WRITER), cv_tailor.Model(key, cv_tailor.CHECKER)
         me = person(profile, saved['answers'])
-        agreed = {f['id']: {'values': [option], 'basis': 'agreed', 'check': '', 'sources': []} for f in fields if me['privacy'] and (option := agree(f))}
+        ready = {f['id']: {'values': [option], 'basis': 'agreed', 'check': '', 'sources': []} for f in fields if me['privacy'] and (option := agree(f))}
+        ready |= {f['id']: {'values': values, 'basis': 'saved', 'check': '', 'sources': []} for f in fields if (values := pronouns(f, me['pronouns']))}
         try:
-            answers, own_words = suggest(model, checker, profile, me, saved['memory'], job, [f for f in fields if f['id'] not in agreed], text(request.form.get('wish'), 1500))
+            answers, own_words = suggest(model, checker, profile, me, saved['memory'], job, [f for f in fields if f['id'] not in ready], text(request.form.get('wish'), 1500))
         except cv_tailor.TailorError as exc:
             return {'error': str(exc)}, 422
-        return {'answers': answers | agreed, 'left': {f['id']: why for f in fields if f['id'] not in agreed and (why := private(f))}, 'own_words': own_words, 'cost': round(model.spent + checker.spent, 5)}
+        return {'answers': answers | ready, 'left': {f['id']: why for f in fields if f['id'] not in ready and (why := private(f))}, 'own_words': own_words, 'cost': round(model.spent + checker.spent, 5)}
 
     return bp

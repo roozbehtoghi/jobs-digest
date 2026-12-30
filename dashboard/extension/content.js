@@ -1,7 +1,7 @@
 // The form engine. Runs inside the application page (and inside its frames), reads the questions and fills in answers.
 // It never presses Submit. The side panel calls these functions through chrome.scripting.
 (() => {
-  if (globalThis.jobmaster) return;
+  if (globalThis.jobmaster?.ad) return;  // an older version is replaced
 
   const sleep = ms => new Promise(done => setTimeout(done, ms));
   const tidy = text => (text || '').replace(/\s+/g, ' ').trim();
@@ -65,12 +65,13 @@
     const heading = box.querySelector('.ashby-application-form-question-title, legend, .application-label, .upload-label, .select__label');
     const own = controls.length === 1 && !['radio', 'checkbox', 'file'].includes(first.type) ? first.labels?.[0] : null;
     const label = tidy(heading?.innerText) || tidy(own?.innerText) || refs.map(id => id && tidy(document.getElementById(id)?.innerText)).filter(Boolean).join(' ')
-      || lines.find(line => !known.has(flat(line))) || tidy(first.getAttribute('aria-label') || first.placeholder || first.name);
-    const noise = /^(select\.{3}|start typing.*|attach|dropbox|google drive|enter manually|accepted file types.*|upload file|or drag and drop here|type here.*|pick date.*|0 ?\/ ?\d+)$/i;
+      || lines.find(line => !known.has(flat(line))) || tidy(first.getAttribute('aria-label') || first.placeholder);
+    const noise = /^(select\.{3}|start typing.*|attach|dropbox|google drive|enter manually|accepted file types.*|upload file|or drag and drop here|type here.*|pick date.*|(please )?select|-+|0 ?\/ ?\d+)$/i;
     const help = lines.filter(line => !known.has(flat(line)) && !label.includes(line) && !line.includes(label) && !noise.test(line)).join(' ');
     const required = controls.some(el => el.required || el.getAttribute('aria-required') === 'true')
-      || /[*✱]|\(required\)/.test(label) || !!box.querySelector('[class*=_required_], .required, [aria-required=true]');
-    return {label: tidy(label.replace(/[*✱]|\(required\)/g, '')).slice(0, 700), help: help.slice(0, 500), required};
+      || /[*✱]|\(required\)/.test(label) || lines.some(line => line.startsWith(label) && /^ ?[*✱]/.test(line.slice(label.length)))  // the star can stand next to the label
+      || !!box.querySelector('[class*=_required_], .required, [aria-required=true]');
+    return {nameless: !label, label: tidy((label || first.name).replace(/[*✱]|\(required\)/g, '')).replace(/ ?:$/, '').slice(0, 700), help: help.slice(0, 500), required};
   }
 
   // ---------- custom dropdowns ----------
@@ -134,7 +135,7 @@
       } else if (el.type === 'file') type = 'file';
       else if (el.tagName === 'SELECT') {
         type = el.multiple ? 'multi' : 'choice';
-        options = [...el.options].filter(o => o.value && !o.disabled && !/^select\b|^[-–—. ]*$/i.test(tidy(o.text))).map(o => tidy(o.text));
+        options = [...el.options].filter(o => o.value && !o.disabled && !/^(please )?select\b|^[-–—. ]*$/i.test(tidy(o.text))).map(o => tidy(o.text));
       } else if (el.matches('[role=combobox]')) type = 'combo';
       else if (el.type === 'date' || el.matches('[class*=input-date]')) type = 'date';
       else if (el.type === 'number') type = 'number';
@@ -158,7 +159,7 @@
   // Which plain detail a field asks for. These are filled in without AI.
   function kindOf({el, label, type}) {
     const id = `${el.name} ${el.id}`, text = label.toLowerCase();
-    if (type === 'file') return /cover|anschreiben|motivation/i.test(id + text) ? 'letter_file' : /resume|cv|lebenslauf/i.test(id + ' ' + text) ? 'cv_file' : '';
+    if (type === 'file') return /cover|anschreiben|motivation/i.test(id + text) ? 'letter_file' : /r[eé]sum[eé]|curriculum|cv|lebenslauf/i.test(id + ' ' + text) ? 'cv_file' : '';
     if (type === 'combo' && el.id === 'country' && /phone/i.test(boxText(el))) return 'phone_country';
     if (/^(_systemfield_)?location\b|location-input|candidate-location/i.test(el.id) || (/^(current |your )?(location|city)( \(city\))?$/.test(text)) || /where are you (currently )?(located|based)|which city/.test(text)) return 'location';
     if (!['text', 'long'].includes(type)) return type === 'combo' || type === 'choice' ? (/^country$|country (of residence|do you (currently )?(live|reside))|(current|your) country/.test(text) ? 'country' : '') : '';
@@ -168,7 +169,7 @@
     if (/first.?name|given name|vorname/.test(text)) return 'first_name';
     if (/last.?name|surname|family name|nachname/.test(text)) return 'last_name';
     if (/^(full |legal |your |full legal )?name$/.test(text) || el.id === '_systemfield_name') return 'full_name';
-    if (el.type === 'email' || /^e-?mail( address)?$/.test(text)) return 'email';
+    if (el.type === 'email' || /^e-?mail([ -]?(address|adresse))?( ?\/ ?(login|user ?name))?$/.test(text)) return 'email';
     if (el.type === 'tel' || /^(mobile |phone |telephone )?(phone|number|mobile|telephone)( number)?$/.test(text)) return 'phone';
     if (/linked.?in/.test(text)) return 'linkedin';
     if (/github/.test(text) && !/describe|experience/.test(text)) return 'github';
@@ -185,12 +186,15 @@
       const id = 'f' + (i + 1);
       field.kind = kindOf(field);
       field.value = valueOf(field);
-      if (field.type === 'combo' && !field.kind && !field.value) {
+      if (field.nameless && !field.kind && !field.required) continue;  // nobody can tell what it asks for
+      if (field.type === 'combo' && (!field.kind || field.kind === 'location') && !field.value) {
         const list = await openList(field.el);
         await until(() => !/loading/i.test(listOf(field.el)?.innerText || ''), 1500);
         field.options = optionsIn(listOf(field.el)).map(option => tidy(option.innerText)).filter(text => !/^no (options|results)/i.test(text));
         field.many = !!list?.matches('[aria-multiselectable=true]') || !!comboBox(field.el).querySelector('[class*=value-container--is-multi]');
         await closeList(field.el);
+        // A fixed list of places is not a search for a city. Often it is simply every country.
+        if (field.options.length) field.kind = ['Germany', 'France', 'India'].every(name => field.options.includes(name)) && field.kind ? 'country' : '';
       }
       fields.set(id, field);
       out.push({id, label: field.label, help: field.help, required: field.required, value: field.value, kind: field.kind, options: field.options, max: field.max,
@@ -356,9 +360,85 @@
     if (portal === 'Greenhouse' && (m = doc.match(/^Job Application for (.+) at (.+)$/))) [, title, company] = m;
     if (portal === 'Lever') { if ((m = doc.match(/^(.+?) [-–] (.+)$/))) [, company, title] = m; title = tidy(document.querySelector('.posting-headline h2, .posting-header h2')?.innerText) || title; }
     if (portal === 'Ashby' && (m = doc.match(/^(.+) @ (.+)$/))) [, title, company] = m;
+    if (!portal) title = title.replace(/\s*[-–|:]\s*(application|apply( now)?|bewerbung|jetzt bewerben)$/i, '');
     const slug = portal === 'Greenhouse' ? (new URLSearchParams(location.search).get('for') || location.pathname.split('/')[1]) : portal ? location.pathname.split('/')[1] : host.replace(/^(www|careers|jobs)\./, '').split('.')[0];
     const place = tidy(document.querySelector('.job__location, .posting-headline .location, .posting-categories .location')?.innerText);
-    return {title: title.slice(0, 200), company: company.slice(0, 200), location: place.slice(0, 200), slug: decodeURIComponent(slug || '')};
+    return {title: title.slice(0, 200), company: company.slice(0, 200), location: place.slice(0, 200), slug: decodeURIComponent(slug || ''), key: pageKey()};
+  }
+
+  const UUID = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/;
+  const ghId = () => { const q = new URLSearchParams(location.search); return q.get('token') || q.get('gh_jid') || (portal === 'Greenhouse' && location.pathname.match(/\/jobs\/(\d+)/)?.[1]) || ''; };
+  // The same for the ad and the form of one job, wherever they are shown.
+  function pageKey() {
+    const q = new URLSearchParams(location.search), id = portal === 'Lever' || portal === 'Ashby' ? location.pathname.match(UUID)?.[0] : portal ? '' : q.get('ashby_jid');
+    if (id) return (portal || 'Ashby').toLowerCase() + ':' + id;
+    if (/^\d+$/.test(ghId())) return 'greenhouse:' + ghId();
+    for (const name of [...q.keys()]) if (/^(utm_|gh_|ref|src|source|lever-)/i.test(name)) q.delete(name);
+    return (host + location.pathname.replace(/\/$/, '') + (q.size ? '?' + q : '')).slice(0, 300);
+  }
+
+  // ---------- the job ad ----------
+
+  function plain(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.querySelectorAll('script, style').forEach(el => el.remove());
+    doc.querySelectorAll('li').forEach(el => el.prepend('- '));
+    doc.querySelectorAll('br, p, div, li, ul, ol, h1, h2, h3, h4, h5, h6, tr').forEach(el => el.after('\n'));
+    return doc.body.textContent.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  // Most job pages carry the whole ad for search engines, as schema.org/JobPosting.
+  function posting(doc) {
+    for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
+      let data;
+      try { data = JSON.parse(script.textContent); } catch { continue; }
+      const job = [data, data?.['@graph']].flat(2).find(x => [x?.['@type']].flat().includes('JobPosting'));
+      if (!job?.description) continue;
+      const at = [job.jobLocation].flat()[0]?.address, org = job.hiringOrganization;
+      // Some sites escape the HTML once more.
+      const text = plain(/<\w/.test(job.description) ? job.description : plain(job.description));
+      return {text, title: tidy(job.title), company: tidy(typeof org === 'string' ? org : org?.name),
+        location: [at?.addressLocality, at?.addressCountry?.name || at?.addressCountry].filter(x => typeof x === 'string' && x).join(', ')};
+    }
+    return null;
+  }
+  const AD_WORDS = /\b(experience|requirements?|qualifications?|responsibilit\w+|skills|you will|you['’]ll|we offer|benefits|your (role|profile|tasks)|about (the role|you|us)|erfahrung|aufgaben|anforderungen|kenntnisse|(dein|ihr) profil|wir bieten)\b/gi;
+
+  const BOARDS = /^(join|linkedin|indeed|xing|stepstone|glassdoor|arbeitnow|remotive|google|monster|reed|totaljobs|personio|recruitee|smartrecruiters|teamtailor|workable|workday|myworkdayjobs|bamboohr|softgarden|umantis|successfactors|icims|taleo|apply|work|jobs?|careers?)$/i;
+
+  // {text, title, company, location}, or null if this page has no ad that can be recognised for sure.
+  async function ad() {
+    const get = url => fetch(url, {signal: AbortSignal.timeout(6000)}).then(res => { if (!res.ok) throw new Error(res.status); return res; });
+    let found = null;
+    try {
+      if (portal === 'Greenhouse') {
+        const text = document.querySelector('.job__description')?.innerText.trim() || '', {slug} = about();
+        if (text.length > 400) found = {text};
+        else if (ghId()) {  // an embedded form has no ad
+          const job = await (await get(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}/jobs/${encodeURIComponent(ghId())}`)).json();
+          found = {text: plain(plain(job.content)), title: tidy(job.title), company: tidy(job.company_name), location: tidy(job.location?.name)};
+        }
+      } else if (portal) {  // the ad's own page has it, also when this one only shows the form
+        const path = location.pathname.match(new RegExp('^/[^/]+/' + UUID.source))?.[0];
+        if (path) found = posting(new DOMParser().parseFromString(await (await get(location.origin + path)).text(), 'text/html'));
+      } else {
+        const page = document.body.innerText, form = findForm();
+        found = posting(document);
+        // A site that changes jobs without loading a new page can leave the previous ad behind.
+        if (found && !flat(page + document.title).includes(flat(found.title))) found = null;
+        if (!found) {
+          let text = (document.querySelector('main') || document.body).innerText;
+          if (form && form !== document.body) text = text.replace(form.innerText, '');
+          if (text.length > 800 && new Set((text.match(AD_WORDS) || []).map(word => word.toLowerCase())).size > 2) found = {text: text.trim()};
+        }
+        // The site's own name, as the ad writes it. Job boards and portals are not the employer.
+        const {slug, company} = about(), name = slug.replace(/[^a-z0-9]/gi, '');
+        if (found && !found.company && !company && name.length > 2 && !BOARDS.test(name)) {
+          const said = found.text.match(new RegExp(`\\b${name}\\b`, 'gi'))?.filter(word => /^\p{Lu}/u.test(word)) || [];
+          if (said.length > 1) found.company = said[0];
+        }
+      }
+    } catch { /* the panel asks for the ad instead */ }
+    return found?.text.length >= 200 ? {title: '', company: '', location: '', ...found, text: found.text.slice(0, 20000)} : null;
   }
 
   // The address of the form when this page only shows the ad.
@@ -371,8 +451,7 @@
 
   function status() {
     const form = findForm();
-    const ad = portal === 'Greenhouse' ? tidy(document.querySelector('.job__description')?.innerText) : portal ? '' : (document.querySelector('main') || document.body).innerText.slice(0, 20000);
-    return {portal, form: !!form, count: form ? [...form.querySelectorAll(CONTROLS)].filter(usable).length : 0, formUrl: form ? '' : formUrl(), sent: isSent(), ad: ad.slice(0, 20000), ...about()};
+    return {portal, form: !!form, count: form ? [...form.querySelectorAll(CONTROLS)].filter(usable).length : 0, formUrl: form ? '' : formUrl(), sent: isSent(), ...about()};
   }
 
   const THANKS = /thank(s| you) for (applying|your (application|interest|submission))|application (has been |was )?(successfully )?(submitted|received|sent)|successfully submitted/i;
@@ -404,7 +483,7 @@
     document.documentElement.append(css);
   }
 
-  globalThis.jobmaster = {status, scan, fill, attach, values, show, setState, style};
+  globalThis.jobmaster = {status, ad, scan, fill, attach, values, show, setState, style};
 
   // ---------- the button on the page, and noticing that the application went out ----------
 
