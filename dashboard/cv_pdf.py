@@ -145,8 +145,8 @@ def person(profile):
 
 def greeting(job, letter):
     if letter.get('contact'):
-        return f"Dear {letter['contact']},"
-    return f"Dear {job['company']} team," if job['company'] else 'Dear hiring team,'
+        return f"Dear {cv_tailor.no_dashes(letter['contact'])},"
+    return f"Dear {cv_tailor.no_dashes(job['company'])} team," if job['company'] else 'Dear hiring team,'
 
 
 def letter_story(profile, job, letter, today=None):
@@ -155,7 +155,7 @@ def letter_story(profile, job, letter, today=None):
     story = _header(profile) + [HRFlowable(width='100%', thickness=1, color=HexColor(BLUE), spaceAfter=16),
                                 Paragraph(f'{today.day} {today:%B %Y}', LETTER)]
     if job['title']:
-        story.append(Paragraph(text(f"Application: {job['title']}" + (f", {job['company']}" if job['company'] else '')), head))
+        story.append(Paragraph(text(cv_tailor.no_dashes(f"Application: {job['title']}" + (f", {job['company']}" if job['company'] else ''))), head))
     story.append(Paragraph(text(greeting(job, letter)), LETTER))
     story += [Paragraph(text(' '.join(l['text'] for l in para)), LETTER) for para in letter['paragraphs'] if para]
     return story + [KeepTogether([Spacer(1, 4), Paragraph('Kind regards,', LETTER), Paragraph(text(person(profile)), LETTER)])]

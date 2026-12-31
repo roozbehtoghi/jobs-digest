@@ -309,6 +309,18 @@ def letter_facts(text):
 
 # ---------- writing ----------
 
+def no_dashes(text):
+    """Letters never have em dashes. Models use them even when told not to, so code takes them out: a comma for a break, a hyphen in 2019-2023."""
+    text = re.sub(r'(?<=\d)\s*[\u2012-\u2015]\s*(?=\d)|(?<=\w)[\u2012\u2013](?=\w)', '-', text)
+
+    def pause(m):
+        before, after = m.string[:m.start()][-1:], m.string[m.end():][:1]
+        if not before or before == '(' or not after or after in ',;:.!?)':
+            return ''
+        return ' ' if before in ',;:.!?' else ', '
+    return re.sub(r'\s*[\u2012-\u2015]+\s*|\s+--+\s+', pause, text)
+
+
 IDENT = re.compile(r'\b(?:r\d+b\d+|[a-z]\d+)\b')  # some models return "Role r1" or "[r1b2]"
 
 LINE = _obj(text=STR, sources=IDS)
@@ -363,6 +375,7 @@ LETTER_PROMPT = f"""You write the body of a cover letter for one job ad.
 - Never invent motives, history or feelings about the company ("I have long admired", "I have used your product").
 - If the ad asks for something the CV lacks, do not raise it.
 - contact: the full name of the person to address if the ad names one, copied exactly, else empty.
+- Never use a dash as punctuation: no em dash (—) and no " - ". Use a comma, a colon or a new sentence.
 - No greeting, sign-off, address or date; those are added later. Do not write the person's name."""
 
 TEMPLATE_PROMPT = f"""You complete a person's own cover letter template for one job ad. The template's text stays exactly as it is. You only write
@@ -387,6 +400,7 @@ the parts marked <slot1>, <slot2>, ..., each following its instruction.
   prove only things about the employer or the job. So a sentence on why the role is interesting cites only q ids, and the one on the person's work
   cites CV facts. Name a tool only if a cited id names it.
 - contact: the full name of the person to address if the ad names one, copied exactly, else empty.
+- Never use a dash as punctuation: no em dash (—) and no " - ". Use a comma, a colon or a new sentence.
 - No greeting or sign-off. Do not write the person's name."""
 
 
@@ -467,6 +481,8 @@ def write(model, profile, job, letter=''):
     # An invented id proves nothing, so it goes; the sentence then has to stand on its real sources.
     for l in (l for para in paragraphs for l in para):
         l['sources'] = [i for i in l['sources'] if i in known or i in said_by or i in {q['id'] for q in wanted}]
+        if l['state'] != 'template':
+            l['text'] = no_dashes(l['text'])
     contact = ' '.join(raw['contact'].split())
     draft['letter'] = {'contact': contact if contact and len(contact) < 60 and squash(contact) in ad else '',
                        'paragraphs': [p for p in paragraphs if p]}
@@ -643,6 +659,9 @@ def check(checker, writer, draft, profile, job, letter=''):
         fixed = {f['id']: ' '.join(f['text'].split()) for f in writer.ask('fact-check-repair', FIX_PROMPT, body, FIX_SCHEMA, 6000)['lines']}
         for l in rows:
             l.update(rejected=l['text'], note=bad[l['id']], text=fixed.get(l['id'], ''))
+        for area, l in lines_of(draft):
+            if area == 'letter' and l['id'] in bad:
+                l['text'] = no_dashes(l['text'])
         again = review(checker, draft, profile, job, letter, only={l['id'] for l in rows if l['text']})
         bad = {l['id']: again.get(l['id'], '') for l in rows if not l['text'] or l['id'] in again}
     for _, l in lines_of(draft):

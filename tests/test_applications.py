@@ -227,6 +227,20 @@ class TemplateTests(unittest.TestCase):
                            {'text': 'I write Terraform modules for Datadog.', 'sources': ['r1b2', 'q1']}])
         self.assertEqual([l['text'] for l in d['letter']['paragraphs'][1]], ['What interests me is your use of Datadog.'])
 
+    def test_letters_have_no_em_dashes(self):
+        for given, wanted in {'I run clusters — mostly EKS — every day.': 'I run clusters, mostly EKS, every day.', 'Safe—and calm.': 'Safe, and calm.',
+                              'From 2019–2023, Berlin–London.': 'From 2019-2023, Berlin-London.', 'Two things: — speed —.': 'Two things: speed.', 'At Acme Inc., on-call.': 'At Acme Inc., on-call.',
+                              'Calm – and quick -- too.': 'Calm, and quick, too.', '— Yes, on-call.': 'Yes, on-call.', '': ''}.items():
+            self.assertEqual(t.no_dashes(given), wanted)
+        d, _ = self.draft([{'text': 'What interests me — above all — is your work with product teams.', 'sources': []}])
+        self.assertEqual([l['text'] for l in d['letter']['paragraphs'][1]], ['What interests me, above all, is your work with product teams.'])
+        p, m = profile(), Fake(fixes={'9 years': 'I run 50+ EKS clusters — calmly.'})  # a repaired sentence too
+        d = t.write(m, p, JOB)
+        t.check(m, m, d, p, JOB)
+        self.assertNotIn('—', ' '.join(l['text'] for area, l in t.lines_of(d) if area == 'letter'))
+        self.assertIn('calmly', ' '.join(l['text'] for area, l in t.lines_of(d) if area == 'letter'))
+        self.assertEqual(cv_pdf.greeting({'company': 'Pay — Go'}, {}), 'Dear Pay, Go team,')
+
     def test_an_unfilled_slot_is_an_error(self):
         with self.assertRaises(t.TailorError): self.draft([])
 
