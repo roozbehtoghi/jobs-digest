@@ -10,6 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0  # with the base commit, which a private repository does not hand out without a login
           persist-credentials: false
       - run: |
           python3 -m pip install -q -r worker/requirements.txt -r dashboard/requirements.txt
@@ -17,5 +18,4 @@ jobs:
       - env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          git fetch -q --depth=1 origin "$BASE"
           bash scripts/check-extension.sh "$BASE"
