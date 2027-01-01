@@ -1,15 +1,17 @@
 name: Upstream updates
 # Twice a day, takes over new commits of the original project through a pull request. If they merge cleanly with this
 # fork's own changes and the tests pass, the pull request is merged and deployed right away. It waits for the owner
-# when there is a conflict, a failed test, or a change to infra/ (applied by hand) or to the GitHub workflows (which
-# GitHub does not let a workflow merge).
+# when there is a conflict, a failed test, or a change to infra/ (applied by hand). A change to the GitHub workflows has
+# to be merged by hand, because GitHub lets no workflow push one: this run then fails and says so.
+# The original is private and no longer linked to this copy, so it is read with a key, and the pull request comes from
+# the branch "upstream" in this repository.
 on:
   schedule:
     - cron: '17 5,17 * * *'
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/sync-upstream.yml]
+    paths: [.github/workflows/sync-upstream.yml, .github/fetch-upstream.sh]
 permissions: {}
 concurrency:
   group: sync-upstream
@@ -17,7 +19,7 @@ env:
   UPSTREAM: didiberman/jobs-digest
 
 jobs:
-  # Runs upstream's code, so it gets no write access and no secrets.
+  # Runs upstream's code, so it gets no write access, and no secrets in the step that runs it.
   test:
     if: github.repository != 'didiberman/jobs-digest'
     permissions:
@@ -34,9 +36,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: merge
+        env:
+          UPSTREAM_KEY: ${{ secrets.UPSTREAM_KEY }}
         run: |
           set -euo pipefail
-          git fetch -q "https://github.com/$UPSTREAM.git" main
+          .github/fetch-upstream.sh main
           sha="$(git rev-parse FETCH_HEAD)"
           if git merge-base --is-ancestor "$sha" HEAD; then state=current
           elif git -c user.name=sync -c user.email=sync@localhost merge -q --no-edit "$sha"; then state=clean
@@ -69,17 +73,30 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
+      - name: Get the new version
+        env:
+          UPSTREAM_KEY: ${{ secrets.UPSTREAM_KEY }}
+        run: .github/fetch-upstream.sh "$SHA"
       - name: Open or update the pull request, then merge and deploy it if it is safe
         run: |
           set -euo pipefail
-          git fetch -q "https://github.com/$UPSTREAM.git" "$SHA"
+          here="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
           pulls="repos/$GITHUB_REPOSITORY/pulls"
-          head="${UPSTREAM%%/*}:main"
+          head="$GITHUB_REPOSITORY_OWNER:upstream"
           declined="$(gh api "$pulls?state=closed&head=$head&per_page=100" --jq "[.[] | select(.merged_at == null and .head.sha == \"$SHA\")] | length")"
           if [ "$declined" != 0 ]; then echo 'This version was already closed without merging'; exit 0; fi
 
           files="$(git diff --name-only "HEAD...$SHA")"
-          manual="$(grep -E '^(infra/|\.github/workflows/)' <<<"$files" | grep -v '\.md$' || true)"
+          manual="$(grep '^infra/' <<<"$files" | grep -v '\.md$' || true)"
+          if grep -q '^\.github/workflows/' <<<"$files"; then
+            {
+              echo "**Merge this update by hand.** It changes the GitHub workflows, and GitHub lets no workflow push that."
+              echo '```'; grep '^\.github/workflows/' <<<"$files"; echo '```'
+              echo "State: $STATE, tests: $TESTS. Commit: $SHA"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            echo '::error::This update changes the GitHub workflows, so it has to be merged by hand.'
+            exit 1
+          fi
           auto=false
           if [ "$STATE" = clean ] && [ "$TESTS" = success ] && [ -z "$manual" ]; then auto=true; fi
           {
@@ -100,9 +117,6 @@ jobs:
             if grep -q '^infra/' <<<"$manual"; then
               echo; echo '**Changes `infra/`:** that part only takes effect after `terraform plan` and `apply` are run by hand.'
             fi
-            if grep -q '^\.github/' <<<"$manual"; then
-              echo; echo '**Changes the GitHub workflows,** which can reach the cloud project. Read that part of the diff first.'
-            fi
             if git diff "HEAD...$SHA" -- dashboard | grep -Eiq '^\+[^+].*didi'; then
               echo; echo '**Branding:** a new dashboard line mentions didi. Check whether it should say something else here.'
             fi
@@ -112,13 +126,14 @@ jobs:
             echo '```'; echo 'Files:'; echo '```'; head -100 <<<"$files" | tr -d '`'; echo '```'
           } > "$RUNNER_TEMP/body.md"
 
+          git push -q --force "$here" "$SHA:refs/heads/upstream"
           title="Updates from $UPSTREAM"
           number="$(gh api "$pulls?state=open&head=$head&base=main" --jq '.[0].number // empty')"
           if [ -n "$number" ]; then
             gh api -X PATCH "$pulls/$number" -F "body=@$RUNNER_TEMP/body.md" --jq .html_url
           else
-            number="$(gh api -X POST "$pulls" -f "title=$title" -f "head=$head" -f base=main \
-              -F maintainer_can_modify=false -F "body=@$RUNNER_TEMP/body.md" --jq .number)"
+            number="$(gh api -X POST "$pulls" -f "title=$title" -f head=upstream -f base=main \
+              -F "body=@$RUNNER_TEMP/body.md" --jq .number)"
           fi
           echo "Pull request $number, automatic: $auto"
           if [ "$auto" != true ]; then
@@ -131,7 +146,7 @@ jobs:
           # The push fails if main has moved on; the next run then tries again. GitHub marks the pull request as merged.
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             merge -q --no-ff -m "Merge updates from $UPSTREAM" "$SHA"
-          git push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/main
+          git push -q "$here" HEAD:refs/heads/main
           merged="$(git rev-parse HEAD)"
           echo "Merged as $merged"
 
